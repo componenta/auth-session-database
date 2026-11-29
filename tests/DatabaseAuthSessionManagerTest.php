@@ -598,6 +598,43 @@ final class DatabaseAuthSessionManagerTest extends TestCase
         self::assertEquals($clock->now()->modify('+30 seconds'), $renewed->idleExpiresAt);
     }
 
+    public function testInvalidStoredSessionExpiryIsNotNormalizedIntoAnActiveGrant(): void
+    {
+        self::requireSqlite();
+        $database = SqliteDatabaseFixture::create();
+        $manager = self::manager($database);
+        $grant = $manager->create(
+            (new UuidFactory())->generate(),
+            new AuthenticationEvidence(['password']),
+            new AuthSessionPolicy(1800, 28800),
+        );
+
+        foreach (['2030-01-01 00:60:00', '2030-01-01 00:00:60.000000'] as $expiry) {
+            $database->update('auth_sessions')
+                ->where('uuid', $grant->session->uuid->toString())
+                ->values(['idle_expires_at' => $expiry])->run();
+            foreach ([
+                fn() => $manager->isGrantCurrent($grant),
+                fn() => $manager->resume($grant->credential),
+            ] as $operation) {
+                try {
+                    $operation();
+                    self::fail('Invalid stored session expiry was accepted.');
+                } catch (\UnexpectedValueException $exception) {
+                    self::assertSame('Authentication-session timestamp is invalid.', $exception->getMessage());
+                }
+            }
+            self::assertSame(1, $database->select()->from('auth_sessions')->where('revoked_at', null)->count());
+        }
+
+        $database->update('auth_sessions')->where('uuid', $grant->session->uuid->toString())
+            ->values(['idle_expires_at' => '2030-01-01 00:30:00.1'])->run();
+        self::assertTrue($manager->isGrantCurrent($grant));
+        $resumed = $manager->resume($grant->credential);
+        self::assertNotNull($resumed);
+        self::assertSame('2030-01-01 00:30:00.100000', $resumed->idleExpiresAt->format('Y-m-d H:i:s.u'));
+    }
+
     private static function manager(
         \Cycle\Database\DatabaseInterface $database,
     ): DatabaseAuthSessionManager {

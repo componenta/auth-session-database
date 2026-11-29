@@ -259,7 +259,7 @@ final readonly class DatabasePreAuthenticationManager implements
                 $timezone,
             );
 
-            if ($date instanceof DateTimeImmutable) {
+            if ($date instanceof DateTimeImmutable && DateTimeImmutable::getLastErrors() === false) {
                 return $date;
             }
         }

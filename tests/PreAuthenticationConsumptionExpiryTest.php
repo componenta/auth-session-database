@@ -17,6 +17,45 @@ use Psr\Log\LoggerAwareInterface;
 
 final class PreAuthenticationConsumptionExpiryTest extends TestCase
 {
+    public function testInvalidStoredExpiryCannotAuthorizePreAuthentication(): void
+    {
+        if (!extension_loaded('pdo_sqlite')) {
+            self::markTestSkipped('pdo_sqlite is required.');
+        }
+
+        $database = SqliteDatabaseFixture::create();
+        $clock = new FrozenClock('2030-01-01T00:00:00Z', 'UTC');
+        $transactions = new DatabasePreAuthenticationManager(
+            $database,
+            new UuidFactory(),
+            $clock,
+            new CredentialKeyring('k1', ['k1' => str_repeat('k', 32)]),
+        );
+        $grant = $transactions->create(ttlSeconds: 300);
+
+        foreach (['2030-02-30 00:00:00', '2030-01-01 24:00:00.000000'] as $expiry) {
+            $database->update('auth_pre_authentication_transactions')
+                ->where('uuid', $grant->transaction->uuid->toString())
+                ->values(['expires_at' => $expiry])->run();
+            foreach (['verify', 'consume'] as $operation) {
+                try {
+                    $transactions->{$operation}($grant->credential, $grant->requestToken);
+                    self::fail('Invalid pre-authentication expiry was accepted.');
+                } catch (\UnexpectedValueException $exception) {
+                    self::assertSame('Pre-authentication timestamp is invalid.', $exception->getMessage());
+                }
+                self::assertSame(1, $database->select()->from('auth_pre_authentication_transactions')->count());
+            }
+        }
+
+        $database->update('auth_pre_authentication_transactions')
+            ->where('uuid', $grant->transaction->uuid->toString())
+            ->values(['expires_at' => '2030-01-01 00:05:00.1'])->run();
+        $transaction = $transactions->consume($grant->credential, $grant->requestToken);
+        self::assertNotNull($transaction);
+        self::assertSame('2030-01-01 00:05:00.100000', $transaction->expiresAt->format('Y-m-d H:i:s.u'));
+    }
+
     /** @return iterable<string, array{int, bool}> */
     public static function claimDelays(): iterable
     {
