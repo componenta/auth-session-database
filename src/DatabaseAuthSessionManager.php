@@ -246,6 +246,13 @@ final readonly class DatabaseAuthSessionManager implements
                 );
             }
 
+            $subjectId = Uuid::fromString(self::stringValue($row, 'subject_uuid'));
+            if (!$subjectId->equals($observed->subjectId)) {
+                throw new \InvalidArgumentException(
+                    'Authentication session subject does not match the stored session.',
+                );
+            }
+
             $generation = self::intValue($row, 'credential_generation');
 
             if ($generation !== $observed->credentialGeneration) {
@@ -346,6 +353,7 @@ final readonly class DatabaseAuthSessionManager implements
             $affected = $this->database->update($this->config->sessionTable)
                 ->where('uuid', $observed->uuid->toString())
                 ->where('credential_generation', $generation)
+                ->where('subject_uuid', $subjectId->toString())
                 ->where('credential_hash', $oldHash)
                 ->where('revoked_at', null)
                 ->values([
@@ -385,7 +393,7 @@ final readonly class DatabaseAuthSessionManager implements
             return new AuthSessionGrant(
                 new AuthSession(
                     $observed->uuid,
-                    $observed->subjectId,
+                    $subjectId,
                     $effectiveEvidence,
                     $generation + 1,
                     $this->date(self::stringValue($row, 'authenticated_at')),
@@ -486,6 +494,7 @@ final readonly class DatabaseAuthSessionManager implements
         if (
             $row === null
             || !$this->isActiveRow($row, $this->now())
+            || !Uuid::fromString(self::stringValue($row, 'subject_uuid'))->equals($grant->session->subjectId)
             || self::intValue($row, 'credential_generation')
                 !== $grant->session->credentialGeneration
         ) {

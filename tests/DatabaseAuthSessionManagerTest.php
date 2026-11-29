@@ -6,6 +6,8 @@ namespace Componenta\Auth\Session\Database\Tests;
 
 use Componenta\Auth\AuthenticationEvidence;
 use Componenta\Auth\Session\AssuranceRequirement;
+use Componenta\Auth\Session\AuthSession;
+use Componenta\Auth\Session\AuthSessionGrant;
 use Componenta\Auth\Session\AuthSessionPolicy;
 use Componenta\Auth\Session\Database\CredentialKeyring;
 use Componenta\Auth\Session\Database\DatabaseAuthSessionManager;
@@ -482,6 +484,44 @@ final class DatabaseAuthSessionManagerTest extends TestCase
         self::assertCount(1, $sessions);
         self::assertTrue($sessions[0]->uuid->equals($grant->session->uuid));
         self::assertObjectNotHasProperty('credential', $sessions[0]);
+    }
+
+    public function testRotationRejectsMismatchedSubjectWithoutChangingStoredSession(): void
+    {
+        self::requireSqlite();
+        $manager = self::manager(SqliteDatabaseFixture::create());
+        $evidence = new AuthenticationEvidence(['password']);
+        $grant = $manager->create(
+            (new UuidFactory())->generate(),
+            $evidence,
+            new AuthSessionPolicy(1800, 28800),
+        );
+        $session = $grant->session;
+        $foreign = new AuthSession(
+            $session->uuid,
+            (new UuidFactory())->generate(),
+            $session->evidence,
+            $session->credentialGeneration,
+            $session->authenticatedAt,
+            $session->reauthenticatedAt,
+            $session->lastActiveAt,
+            $session->idleExpiresAt,
+            $session->absoluteExpiresAt,
+        );
+
+        self::assertFalse($manager->isGrantCurrent(new AuthSessionGrant($foreign, $grant->credential)));
+
+        try {
+            $manager->rotate($foreign, $evidence, RotationReason::SecurityEvent);
+            self::fail('A session belonging to a different subject was rotated.');
+        } catch (\InvalidArgumentException $exception) {
+            self::assertSame('Authentication session subject does not match the stored session.', $exception->getMessage());
+        }
+
+        $current = $manager->resume($grant->credential);
+        self::assertNotNull($current);
+        self::assertTrue($current->subjectId->equals($session->subjectId));
+        self::assertSame($session->credentialGeneration, $current->credentialGeneration);
     }
 
     private static function manager(
