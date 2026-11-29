@@ -348,6 +348,43 @@ final class DatabaseAuthSessionManagerTest extends TestCase
         self::assertNull($manager->resume($rotated->credential));
     }
 
+    public function testPresentedCredentialTombstoneRequiresItsOwnKeyIdentifier(): void
+    {
+        self::requireSqlite();
+        $database = SqliteDatabaseFixture::create();
+        $clock = new FrozenClock('2030-01-01T00:00:00Z', 'UTC');
+        $keys = new CredentialKeyring('old', ['old' => str_repeat('a', 32), 'new' => str_repeat('b', 32)]);
+        $manager = new DatabaseAuthSessionManager($database, new UuidFactory(), $clock, $keys);
+        $proof = new AuthenticationEvidence(['password']);
+        $grant = $manager->create((new UuidFactory())->generate(), $proof, new AuthSessionPolicy(1800, 28800));
+        $rotatedManager = new DatabaseAuthSessionManager(
+            $database,
+            new UuidFactory(),
+            $clock,
+            new CredentialKeyring('new', ['old' => str_repeat('a', 32), 'new' => str_repeat('b', 32)]),
+        );
+        $successor = $rotatedManager->rotate($grant->session, $proof, RotationReason::SecurityEvent);
+        $other = $rotatedManager->create($grant->session->subjectId, $proof, new AuthSessionPolicy(1800, 28800));
+
+        $table = 'auth_session_credential_tombstones';
+        $row = $database->select()->from($table)->run()->fetch();
+        self::assertIsArray($row);
+        self::assertSame('old', $row['credential_key_id']);
+        $database->update($table)->where('credential_hash', $row['credential_hash'])
+            ->values(['credential_key_id' => 'new'])->run();
+
+        $rotatedManager->revokePresentedCredential($grant->credential, RevocationReason::Logout);
+        self::assertTrue($rotatedManager->isGrantCurrent($successor));
+        self::assertTrue($rotatedManager->isGrantCurrent($other));
+
+        $database->update($table)->where('credential_hash', $row['credential_hash'])
+            ->values(['credential_key_id' => 'old'])->run();
+        $rotatedManager->revokePresentedCredential($grant->credential, RevocationReason::Logout);
+
+        self::assertNull($rotatedManager->resume($successor->credential));
+        self::assertTrue($rotatedManager->isGrantCurrent($other));
+    }
+
     public function testReauthenticationResetsIdleAndOverallTimeouts(): void
     {
         self::requireSqlite();

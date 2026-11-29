@@ -72,3 +72,8 @@ credential hash paired with its stored key identifier in a single conditional
 UPDATE. If the clock fails, compensation uses the grant's last observed activity
 as a fallback revocation marker; it does not represent the exact failure time.
 A stale or inconsistent grant cannot revoke a newer generation.
+
+Logout using a replaced credential also verifies that the tombstone hash
+belongs to the tombstone's recorded key ID. A mismatched or retired key
+identifier cannot authorize revocation of the successor. A valid tombstone
+continues to revoke the stable session, including after key rotation.

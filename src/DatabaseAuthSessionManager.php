@@ -515,24 +515,32 @@ final readonly class DatabaseAuthSessionManager implements
             return;
         }
 
-        $hashes = array_values($this->keyring->candidates($credential));
-        $row = $this->database->select(['session_uuid', 'expires_at'])->withDriver(
+        $candidates = $this->keyring->candidates($credential);
+        $row = $this->database->select(['session_uuid', 'expires_at', 'credential_key_id', 'credential_hash'])->withDriver(
             $this->database->getDriver(DatabaseInterface::WRITE),
             $this->database->getPrefix(),
         )
             ->from($this->config->tombstoneTable)
-            ->where('credential_hash', 'IN', $hashes)
+            ->where('credential_hash', 'IN', array_values($candidates))
             ->run()
             ->fetch();
 
-        if (
-            is_array($row)
-            && $this->date(self::stringValue($row, 'expires_at')) > $this->now()
-        ) {
+        if (!is_array($row)) {
+            return;
+        }
+
+        $keyId = self::stringValue($row, 'credential_key_id');
+        $candidate = $candidates[$keyId] ?? null;
+        if (!is_string($candidate) || !hash_equals(self::stringValue($row, 'credential_hash'), $candidate)) {
+            return;
+        }
+
+        $now = $this->now();
+        if ($this->date(self::stringValue($row, 'expires_at')) > $now) {
             $this->revokeUuid(
                 self::stringValue($row, 'session_uuid'),
                 $reason,
-                $this->now(),
+                $now,
             );
         }
     }
