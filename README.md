@@ -66,3 +66,9 @@ Pre-authentication creation also checks the deadline after persistence. If
 issuance fails or expires after the row is written, the exact unpublished
 transaction is deleted by UUID and both credential hashes. Other transactions
 are not cancelled; no second clock reading is needed for compensation.
+
+Grant compensation matches the session UUID, subject, generation and the
+credential hash paired with its stored key identifier in a single conditional
+UPDATE. If the clock fails, compensation uses the grant's last observed activity
+as a fallback revocation marker; it does not represent the exact failure time.
+A stale or inconsistent grant cannot revoke a newer generation.

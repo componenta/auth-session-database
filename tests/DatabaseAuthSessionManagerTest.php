@@ -553,6 +553,66 @@ final class DatabaseAuthSessionManagerTest extends TestCase
         self::assertFalse($manager->isGrantCurrent($successor));
     }
 
+    public function testGrantCompensationChecksTheKeyIdentifierTogetherWithItsHash(): void
+    {
+        self::requireSqlite();
+        $database = SqliteDatabaseFixture::create();
+        $clock = new FrozenClock('2030-01-01T00:00:00Z', 'UTC');
+        $keys = new CredentialKeyring('old', ['old' => str_repeat('a', 32), 'new' => str_repeat('b', 32)]);
+        $manager = new DatabaseAuthSessionManager($database, new UuidFactory(), $clock, $keys);
+        $grant = $manager->create(
+            (new UuidFactory())->generate(),
+            new AuthenticationEvidence(['password']),
+            new AuthSessionPolicy(1800, 28800),
+        );
+
+        // Simulate inconsistent persisted key metadata. The old hash is still
+        // among the candidates, but does not match the declared key.
+        $database->update('auth_sessions')->where('uuid', $grant->session->uuid->toString())
+            ->values(['credential_key_id' => 'new'])->run();
+        self::assertFalse($manager->isGrantCurrent($grant));
+        $manager->revokeGrant($grant, RevocationReason::SecurityEvent);
+        $row = $database->select()->from('auth_sessions')->run()->fetch();
+        self::assertIsArray($row);
+        self::assertNull($row['revoked_at']);
+
+        $database->update('auth_sessions')->where('uuid', $grant->session->uuid->toString())
+            ->values(['credential_key_id' => 'old'])->run();
+        self::assertTrue($manager->isGrantCurrent($grant));
+        $manager->revokeGrant($grant, RevocationReason::SecurityEvent);
+        self::assertNull($manager->resume($grant->credential));
+        $row = $database->select()->from('auth_sessions')->run()->fetch();
+        self::assertSame('security_event', $row['revocation_reason']);
+    }
+
+    public function testGrantCompensationStillRevokesTheExactGrantWhenTheClockFails(): void
+    {
+        self::requireSqlite();
+        $database = SqliteDatabaseFixture::create();
+        $clock = new FrozenClock('2030-01-01T00:00:00Z', 'UTC');
+        $keys = new CredentialKeyring('test', ['test' => str_repeat('k', 32)]);
+        $writer = new DatabaseAuthSessionManager($database, new UuidFactory(), $clock, $keys);
+        $subject = (new UuidFactory())->generate();
+        $proof = new AuthenticationEvidence(['password']);
+        $policy = new AuthSessionPolicy(1800, 28800);
+        $old = $writer->create($subject, $proof, $policy);
+        $successor = $writer->rotate($old->session, $proof, RotationReason::SecurityEvent);
+        $other = $writer->create($subject, $proof, $policy);
+        $failedClock = $this->createStub(ClockInterface::class);
+        $failedClock->method('now')->willThrowException(new \RuntimeException('Synthetic clock outage.'));
+        $compensator = new DatabaseAuthSessionManager($database, new UuidFactory(), $failedClock, $keys);
+
+        $compensator->revokeGrant($old, RevocationReason::SecurityEvent);
+        self::assertTrue($writer->isGrantCurrent($successor));
+        $compensator->revokeGrant($successor, RevocationReason::SecurityEvent);
+        self::assertNull($writer->resume($successor->credential));
+        self::assertTrue($writer->isGrantCurrent($other));
+        $row = $database->select()->from('auth_sessions')->where('uuid', $successor->session->uuid->toString())->run()->fetch();
+        self::assertIsArray($row);
+        self::assertSame('security_event', $row['revocation_reason']);
+        self::assertSame($successor->session->lastActiveAt->format('Y-m-d H:i:s.u'), $row['revoked_at']);
+    }
+
     public function testTouchCannotRenewUsingForgedSnapshotDeadlinesOrSubject(): void
     {
         self::requireSqlite();

@@ -452,7 +452,15 @@ final readonly class DatabaseAuthSessionManager implements
         #[\SensitiveParameter] AuthSessionGrant $grant,
         RevocationReason $reason,
     ): void {
-        $this->revokeGrantAt($grant, $reason, $this->now());
+        try {
+            $now = max($grant->session->lastActiveAt, $this->now());
+        } catch (\Throwable) {
+            // Compensation must still reach storage if its injected clock
+            // fails. The stored grant supplies a known timestamp.
+            $now = $grant->session->lastActiveAt;
+        }
+
+        $this->revokeGrantAt($grant, $reason, $now);
     }
 
     private function revokeGrantAt(
@@ -460,13 +468,27 @@ final readonly class DatabaseAuthSessionManager implements
         RevocationReason $reason,
         DateTimeImmutable $now,
     ): void {
-        $hashes = array_values($this->keyring->candidates($grant->credential));
+        $candidates = $this->keyring->candidates($grant->credential);
 
         $this->database->update($this->config->sessionTable)
             ->where('uuid', $grant->session->uuid->toString())
             ->where('subject_uuid', $grant->session->subjectId->toString())
             ->where('credential_generation', $grant->session->credentialGeneration)
-            ->where('credential_hash', 'IN', $hashes)
+            ->where(static function (UpdateQuery $query) use ($candidates): void {
+                $first = true;
+                foreach ($candidates as $keyId => $hash) {
+                    $pair = static function (UpdateQuery $pair) use ($keyId, $hash): void {
+                        $pair->where('credential_key_id', (string) $keyId)
+                            ->where('credential_hash', $hash);
+                    };
+                    if ($first) {
+                        $query->where($pair);
+                        $first = false;
+                    } else {
+                        $query->orWhere($pair);
+                    }
+                }
+            })
             ->where('revoked_at', null)
             ->values([
                 'revoked_at' => $this->format($now),
