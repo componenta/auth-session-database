@@ -524,6 +524,35 @@ final class DatabaseAuthSessionManagerTest extends TestCase
         self::assertSame($session->credentialGeneration, $current->credentialGeneration);
     }
 
+    public function testGrantCompensationRevokesOnlyTheMatchingCredentialGeneration(): void
+    {
+        self::requireSqlite();
+        $manager = self::manager(SqliteDatabaseFixture::create());
+        $evidence = new AuthenticationEvidence(['password']);
+        $grant = $manager->create(
+            (new UuidFactory())->generate(),
+            $evidence,
+            new AuthSessionPolicy(1800, 28800),
+        );
+        $successor = $manager->rotate($grant->session, $evidence, RotationReason::SecurityEvent);
+
+        $manager->revokeGrant($grant, RevocationReason::SecurityEvent);
+        self::assertNotNull($manager->resume($successor->credential));
+        self::assertTrue($manager->isGrantCurrent($successor));
+
+        $manager->revokeGrant(
+            new AuthSessionGrant($successor->session, $grant->credential),
+            RevocationReason::SecurityEvent,
+        );
+        self::assertTrue($manager->isGrantCurrent($successor));
+
+        $manager->revokeGrant($successor, RevocationReason::SecurityEvent);
+        self::assertNull($manager->resume($successor->credential));
+        self::assertFalse($manager->isGrantCurrent($successor));
+        $manager->revokeGrant($successor, RevocationReason::SecurityEvent);
+        self::assertFalse($manager->isGrantCurrent($successor));
+    }
+
     private static function manager(
         \Cycle\Database\DatabaseInterface $database,
     ): DatabaseAuthSessionManager {

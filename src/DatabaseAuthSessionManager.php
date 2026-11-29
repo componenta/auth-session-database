@@ -418,6 +418,26 @@ final readonly class DatabaseAuthSessionManager implements
     }
 
     #[\Override]
+    public function revokeGrant(
+        #[\SensitiveParameter] AuthSessionGrant $grant,
+        RevocationReason $reason,
+    ): void {
+        $hashes = array_values($this->keyring->candidates($grant->credential));
+
+        $this->database->update($this->config->sessionTable)
+            ->where('uuid', $grant->session->uuid->toString())
+            ->where('subject_uuid', $grant->session->subjectId->toString())
+            ->where('credential_generation', $grant->session->credentialGeneration)
+            ->where('credential_hash', 'IN', $hashes)
+            ->where('revoked_at', null)
+            ->values([
+                'revoked_at' => $this->format($this->now()),
+                'revocation_reason' => $reason->value,
+            ])
+            ->run();
+    }
+
+    #[\Override]
     public function revokePresentedCredential(
         #[\SensitiveParameter]
         SessionCredential $credential,
