@@ -42,24 +42,39 @@ final readonly class DatabasePreAuthenticationManager implements
         $credential = PreAuthenticationCredential::generate();
         $requestToken = PreAuthenticationRequestToken::generate();
         $keyId = $this->keyring->currentKeyId;
+        $credentialHash = $this->keyring->hashPreAuthenticationCredential($credential);
+        $requestTokenHash = $this->keyring->hashPreAuthenticationRequestToken($requestToken);
 
         $this->database->insert($this->config->preAuthenticationTable)->values([
             'uuid' => $uuid->toString(),
-            'credential_hash' => $this->keyring
-                ->hashPreAuthenticationCredential($credential),
+            'credential_hash' => $credentialHash,
             'credential_key_id' => $keyId,
-            'request_token_hash' => $this->keyring
-                ->hashPreAuthenticationRequestToken($requestToken),
+            'request_token_hash' => $requestTokenHash,
             'request_token_key_id' => $keyId,
             'created_at' => $this->format($now),
             'expires_at' => $this->format($expiresAt),
         ])->run();
 
-        return new PreAuthenticationGrant(
-            new PreAuthenticationTransaction($uuid, $now, $expiresAt),
-            $credential,
-            $requestToken,
-        );
+        try {
+            if ($expiresAt <= $this->now()) {
+                throw new \RuntimeException('Pre-authentication transaction expired before issuance completed.');
+            }
+
+            return new PreAuthenticationGrant(
+                new PreAuthenticationTransaction($uuid, $now, $expiresAt),
+                $credential,
+                $requestToken,
+            );
+        } catch (\Throwable $exception) {
+            // Cancel only this unpublished transaction. Do not depend on
+            // reading the clock again, including when the clock itself failed.
+            $this->database->delete($this->config->preAuthenticationTable)
+                ->where('uuid', $uuid->toString())
+                ->where('credential_hash', $credentialHash)
+                ->where('request_token_hash', $requestTokenHash)
+                ->run();
+            throw $exception;
+        }
     }
 
     #[\Override]

@@ -61,3 +61,8 @@ completion; if that boundary is too late, the exact new grant is revoked
 without restoring previously committed evictions. A clock failure after
 transaction completion also compensates the exact grant using its known
 issuance time. The failure propagates, including compensation failures.
+
+Pre-authentication creation also checks the deadline after persistence. If
+issuance fails or expires after the row is written, the exact unpublished
+transaction is deleted by UUID and both credential hashes. Other transactions
+are not cancelled; no second clock reading is needed for compensation.

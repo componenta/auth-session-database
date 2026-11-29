@@ -17,6 +17,55 @@ use Psr\Log\LoggerAwareInterface;
 
 final class PreAuthenticationConsumptionExpiryTest extends TestCase
 {
+    #[DataProvider('claimDelays')]
+    public function testPreAuthenticationCreationDoesNotReturnAnExpiredTransaction(int $delay, bool $accepted): void
+    {
+        if (!extension_loaded('pdo_sqlite')) {
+            self::markTestSkipped('pdo_sqlite is required.');
+        }
+        $database = SqliteDatabaseFixture::create();
+        $clock = new FrozenClock('2030-01-01T00:00:00Z', 'UTC');
+        $transactions = new DatabasePreAuthenticationManager(
+            $database, new UuidFactory(), $clock, new CredentialKeyring('k1', ['k1' => str_repeat('k', 32)]),
+        );
+        $previous = $transactions->create(ttlSeconds: 300);
+        $driver = $database->getDriver(DatabaseInterface::WRITE);
+        self::assertInstanceOf(LoggerAwareInterface::class, $driver);
+        $logger = new class($clock, $delay) extends AbstractLogger {
+            public bool $advanced = false;
+            public function __construct(private FrozenClock $clock, private int $delay) {}
+            public function log($level, string|\Stringable $message, array $context = []): void
+            {
+                if (!$this->advanced && str_starts_with((string) $message, 'INSERT')) {
+                    $this->advanced = true;
+                    $this->clock->advance(sprintf('+%d seconds', $this->delay));
+                }
+            }
+        };
+        $driver->setLogger($logger);
+        $grant = null;
+        $failure = null;
+        try {
+            $grant = $transactions->create(ttlSeconds: 30);
+        } catch (\RuntimeException $exception) {
+            $failure = $exception;
+        }
+
+        self::assertTrue($logger->advanced);
+        self::assertSame($accepted, $grant !== null);
+        if ($accepted) {
+            self::assertNull($failure);
+            self::assertNotNull($grant);
+            self::assertNotNull($transactions->verify($grant->credential, $grant->requestToken));
+        } else {
+            self::assertInstanceOf(\RuntimeException::class, $failure);
+            self::assertSame('Pre-authentication transaction expired before issuance completed.', $failure->getMessage());
+        }
+
+        self::assertSame($accepted ? 2 : 1, $database->table('auth_pre_authentication_transactions')->count());
+        self::assertNotNull($transactions->verify($previous->credential, $previous->requestToken));
+    }
+
     public function testInvalidStoredExpiryCannotAuthorizePreAuthentication(): void
     {
         if (!extension_loaded('pdo_sqlite')) {
