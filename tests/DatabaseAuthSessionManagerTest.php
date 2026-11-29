@@ -553,6 +553,51 @@ final class DatabaseAuthSessionManagerTest extends TestCase
         self::assertFalse($manager->isGrantCurrent($successor));
     }
 
+    public function testTouchCannotRenewUsingForgedSnapshotDeadlinesOrSubject(): void
+    {
+        self::requireSqlite();
+        $clock = new FrozenClock('2030-01-01T00:00:00+00:00', 'UTC');
+        $manager = new DatabaseAuthSessionManager(
+            SqliteDatabaseFixture::create(),
+            new UuidFactory(),
+            $clock,
+            new CredentialKeyring('k1', ['k1' => str_repeat('k', 32)]),
+        );
+        $grant = $manager->create(
+            (new UuidFactory())->generate(),
+            new AuthenticationEvidence(['password']),
+            new AuthSessionPolicy(30, 300),
+        );
+        $session = $grant->session;
+        $clock->advance('+10 seconds');
+
+        foreach (['subject', 'idle', 'absolute'] as $field) {
+            $foreign = new AuthSession(
+                $session->uuid,
+                $field === 'subject' ? (new UuidFactory())->generate() : $session->subjectId,
+                $session->evidence,
+                $session->credentialGeneration,
+                $session->authenticatedAt,
+                $session->reauthenticatedAt,
+                $session->lastActiveAt,
+                $field === 'idle' ? $session->idleExpiresAt->modify('+60 seconds') : $session->idleExpiresAt,
+                $field === 'absolute' ? $session->absoluteExpiresAt->modify('+60 seconds') : $session->absoluteExpiresAt,
+            );
+            $manager->touch($foreign);
+            $stored = $manager->resume($grant->credential);
+            self::assertNotNull($stored);
+            self::assertEquals($session->lastActiveAt, $stored->lastActiveAt);
+            self::assertEquals($session->idleExpiresAt, $stored->idleExpiresAt);
+            self::assertEquals($session->absoluteExpiresAt, $stored->absoluteExpiresAt);
+        }
+
+        $manager->touch($session);
+        $renewed = $manager->resume($grant->credential);
+        self::assertNotNull($renewed);
+        self::assertEquals($clock->now(), $renewed->lastActiveAt);
+        self::assertEquals($clock->now()->modify('+30 seconds'), $renewed->idleExpiresAt);
+    }
+
     private static function manager(
         \Cycle\Database\DatabaseInterface $database,
     ): DatabaseAuthSessionManager {

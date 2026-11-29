@@ -12,6 +12,7 @@ use Componenta\Auth\Session\Database\DatabaseAuthSessionManager;
 use Componenta\Auth\Session\Database\Tests\Support\DelayedWriteSqliteDriver;
 use Componenta\Auth\Session\Database\Tests\Support\SqliteDatabaseFixture;
 use Componenta\Auth\Session\RotationReason;
+use Componenta\Auth\Session\Exception\ConcurrentSessionRotationException;
 use Componenta\Clock\FrozenClock;
 use Componenta\Identity\UuidFactory;
 use Cycle\Database\Config\SQLiteDriverConfig;
@@ -177,6 +178,40 @@ final class RotationExpiryTest extends TestCase
         self::assertSame($failure, $caught);
         self::assertTrue($sessions->isGrantCurrent($grant));
         self::assertSame(1, $sessions->resume($grant->credential)?->credentialGeneration);
+        self::assertSame(0, $database->table('auth_session_credential_tombstones')->count());
+    }
+
+    public function testRotationRejectsSnapshotChangedAtWriteBoundary(): void
+    {
+        [$database, $driver, $clock, $sessions] = self::fixture();
+        $evidence = new AuthenticationEvidence(['password']);
+        $grant = $sessions->create(
+            (new UuidFactory())->generate(), $evidence, new AuthSessionPolicy(30, 300),
+        );
+        $clock->advance('+10 seconds');
+        // Inject a newer activity snapshot immediately before the rotation UPDATE.
+        // This deterministic single-connection probe tests the CAS predicate;
+        // it is not a two-connection database isolation test.
+        $driver->beforeNextUpdate = static function () use ($database, $grant, $clock): void {
+            $clock->advance('+1 second');
+            $affected = $database->update('auth_sessions')
+                ->where('uuid', $grant->session->uuid->toString())
+                ->values([
+                    'last_active_at' => $clock->now()->format('Y-m-d H:i:s.u'),
+                    'idle_expires_at' => $clock->now()->modify('+30 seconds')->format('Y-m-d H:i:s.u'),
+                ])->run();
+            self::assertSame(1, $affected);
+        };
+
+        try {
+            $sessions->rotate($grant->session, $evidence, RotationReason::SecurityEvent);
+            self::fail('Rotation overwrote a changed session snapshot.');
+        } catch (ConcurrentSessionRotationException $exception) {
+            self::assertSame('Authentication session state changed concurrently.', $exception->getMessage());
+        }
+
+        self::assertNull($driver->beforeNextUpdate);
+        self::assertTrue($sessions->isGrantCurrent($grant));
         self::assertSame(0, $database->table('auth_session_credential_tombstones')->count());
     }
 

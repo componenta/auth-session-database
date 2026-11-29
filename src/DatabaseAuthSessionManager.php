@@ -192,8 +192,11 @@ final readonly class DatabaseAuthSessionManager implements
         try {
             $affected = $this->database->update($this->config->sessionTable)
                 ->where('uuid', $observed->uuid->toString())
+                ->where('subject_uuid', $observed->subjectId->toString())
                 ->where('credential_generation', $observed->credentialGeneration)
                 ->where('last_active_at', $this->format($observed->lastActiveAt))
+                ->where('idle_expires_at', $this->format($observed->idleExpiresAt))
+                ->where('absolute_expires_at', $this->format($observed->absoluteExpiresAt))
                 ->where('revoked_at', null)
                 ->where('idle_expires_at', '>', $this->format($now))
                 ->where('absolute_expires_at', '>', $this->format($now))
@@ -355,6 +358,10 @@ final readonly class DatabaseAuthSessionManager implements
                 ->where('credential_generation', $generation)
                 ->where('subject_uuid', $subjectId->toString())
                 ->where('credential_hash', $oldHash)
+                // A concurrent touch must not be overwritten using a stale idle window.
+                ->where('last_active_at', self::stringValue($row, 'last_active_at'))
+                ->where('idle_expires_at', self::stringValue($row, 'idle_expires_at'))
+                ->where('absolute_expires_at', self::stringValue($row, 'absolute_expires_at'))
                 ->where('revoked_at', null)
                 ->values([
                     'credential_hash' => $newHash,
@@ -378,7 +385,7 @@ final readonly class DatabaseAuthSessionManager implements
 
             if ($affected !== 1) {
                 throw new ConcurrentSessionRotationException(
-                    'Authentication session rotated or revoked concurrently.',
+                    'Authentication session state changed concurrently.',
                 );
             }
 
