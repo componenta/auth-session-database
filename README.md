@@ -51,3 +51,13 @@ database on installation.
 Pre-authentication consumption rejects a proof that expires while its atomic
 claim is waiting for the database. Such a proof cannot authorize the caller even
 when the request began before its expiry.
+
+### Initial session issuance deadline
+
+Session creation checks the new session's idle deadline after its insert,
+inside the transaction. Late writes roll back both insertion and any session
+evictions from the concurrency policy. A second check follows transaction
+completion; if that boundary is too late, the exact new grant is revoked
+without restoring previously committed evictions. A clock failure after
+transaction completion also compensates the exact grant using its known
+issuance time. The failure propagates, including compensation failures.

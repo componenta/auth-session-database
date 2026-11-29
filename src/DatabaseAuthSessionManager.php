@@ -48,7 +48,7 @@ final readonly class DatabaseAuthSessionManager implements
         AuthSessionPolicy $policy,
         array $metadata = [],
     ): AuthSessionGrant {
-        return $this->database->transaction(function () use (
+        $grant = $this->database->transaction(function () use (
             $subjectId,
             $evidence,
             $policy,
@@ -112,6 +112,12 @@ final readonly class DatabaseAuthSessionManager implements
                 'revocation_reason' => null,
             ])->run();
 
+            // If issuance has already expired, roll back the insert AND any
+            // previous sessions evicted by the concurrency policy.
+            if ($idleExpiresAt <= $this->now()) {
+                throw new \RuntimeException('Authentication session expired before issuance completed.');
+            }
+
             return new AuthSessionGrant(
                 new AuthSession(
                     $uuid,
@@ -128,6 +134,23 @@ final readonly class DatabaseAuthSessionManager implements
                 $credential,
             );
         });
+
+        // Commit acknowledgement can also arrive after the new deadline.
+        // Once committed, never restore sessions evicted by this transaction:
+        // another operation may have observed or changed that state.
+        try {
+            $completedAt = $this->now();
+        } catch (\Throwable $exception) {
+            $this->revokeGrantAt($grant, RevocationReason::SecurityEvent, $grant->session->authenticatedAt);
+            throw $exception;
+        }
+
+        if ($grant->session->idleExpiresAt <= $completedAt) {
+            $this->revokeGrantAt($grant, RevocationReason::Expired, $completedAt);
+            throw new \RuntimeException('Authentication session expired before issuance completed.');
+        }
+
+        return $grant;
     }
 
     #[\Override]
@@ -429,6 +452,14 @@ final readonly class DatabaseAuthSessionManager implements
         #[\SensitiveParameter] AuthSessionGrant $grant,
         RevocationReason $reason,
     ): void {
+        $this->revokeGrantAt($grant, $reason, $this->now());
+    }
+
+    private function revokeGrantAt(
+        #[\SensitiveParameter] AuthSessionGrant $grant,
+        RevocationReason $reason,
+        DateTimeImmutable $now,
+    ): void {
         $hashes = array_values($this->keyring->candidates($grant->credential));
 
         $this->database->update($this->config->sessionTable)
@@ -438,7 +469,7 @@ final readonly class DatabaseAuthSessionManager implements
             ->where('credential_hash', 'IN', $hashes)
             ->where('revoked_at', null)
             ->values([
-                'revoked_at' => $this->format($this->now()),
+                'revoked_at' => $this->format($now),
                 'revocation_reason' => $reason->value,
             ])
             ->run();
