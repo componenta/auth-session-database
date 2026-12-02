@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Componenta\Auth\Session\Database;
 
+use Componenta\Auth\Session\Database\Exception\IssuanceCompensationException;
 use Componenta\Auth\Session\Database\Internal\PreAuthenticationCleanup;
 use Componenta\Auth\Session\Exception\PreAuthenticationLimitExceeded;
 use Componenta\Auth\Session\PreAuthenticationCredential;
@@ -78,11 +79,16 @@ final readonly class DatabasePreAuthenticationManager implements
         } catch (\Throwable $exception) {
             // Cancel only this unpublished transaction. Do not depend on
             // reading the clock again, including when the clock itself failed.
-            $this->database->delete($this->config->preAuthenticationTable)
-                ->where('uuid', $grant->transaction->uuid->toString())
-                ->where('credential_hash', $this->keyring->hashPreAuthenticationCredential($grant->credential))
-                ->where('request_token_hash', $this->keyring->hashPreAuthenticationRequestToken($grant->requestToken))
-                ->run();
+            try {
+                $this->database->delete($this->config->preAuthenticationTable)
+                    ->where('uuid', $grant->transaction->uuid->toString())
+                    ->where('credential_hash', $this->keyring->hashPreAuthenticationCredential($grant->credential))
+                    ->where('request_token_hash', $this->keyring->hashPreAuthenticationRequestToken($grant->requestToken))
+                    ->run();
+            } catch (\Throwable $cleanupFailure) {
+                throw new IssuanceCompensationException($exception, $cleanupFailure);
+            }
+
             throw $exception;
         }
 

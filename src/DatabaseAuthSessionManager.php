@@ -11,6 +11,7 @@ use Componenta\Auth\Session\AuthSessionManagerInterface;
 use Componenta\Auth\Session\AuthSessionPolicy;
 use Componenta\Auth\Session\AuthSessionRegistryInterface;
 use Componenta\Auth\Session\ConcurrentSessionOverflow;
+use Componenta\Auth\Session\Database\Exception\IssuanceCompensationException;
 use Componenta\Auth\Session\Exception\ConcurrentSessionLimitExceeded;
 use Componenta\Auth\Session\Exception\ConcurrentSessionRotationException;
 use Componenta\Auth\Session\RevocationReason;
@@ -143,7 +144,12 @@ final readonly class DatabaseAuthSessionManager implements
         try {
             $completedAt = $this->now();
         } catch (\Throwable $exception) {
-            $this->revokeGrantAt($grant, RevocationReason::SecurityEvent, $grant->session->authenticatedAt);
+            try {
+                $this->revokeGrantAt($grant, RevocationReason::SecurityEvent, $grant->session->authenticatedAt);
+            } catch (\Throwable $cleanupFailure) {
+                throw new IssuanceCompensationException($exception, $cleanupFailure);
+            }
+
             throw $exception;
         }
 
