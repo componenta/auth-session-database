@@ -6,13 +6,13 @@
     "require": {
         "php": "^8.4",
         "componenta/auth": "^4.0.0",
-        "componenta/auth-session": "^2.0.0",
+        "componenta/auth-session": "^2.0",
         "componenta/identity": "^1.1.1",
-        "cycle/database": "^2.22",
+        "cycle/database": "^2.24.0",
         "psr/clock": "^1.0"
     },
     "require-dev": {
-        "componenta/clock": "^1.2.0",
+        "componenta/clock": "^1.2.0 || ^2.0",
         "phpstan/phpstan": "^2.1",
         "phpunit/phpunit": "^12.0"
     },

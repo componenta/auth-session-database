@@ -48,3 +48,12 @@ CREATE TABLE auth_pre_authentication_transactions (
     expires_at DATETIME(6) NOT NULL,
     INDEX idx_auth_pre_authentication_expiry (expires_at)
 ) ENGINE=InnoDB;
+
+CREATE TABLE auth_pre_authentication_admission (
+    id TINYINT PRIMARY KEY CHECK (id = 1),
+    lock_version BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    window_ends_at BIGINT NOT NULL DEFAULT 0,
+    request_count INT UNSIGNED NOT NULL DEFAULT 0
+) ENGINE=InnoDB;
+
+INSERT INTO auth_pre_authentication_admission (id) VALUES (1);

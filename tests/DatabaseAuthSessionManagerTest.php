@@ -182,13 +182,20 @@ final class DatabaseAuthSessionManagerTest extends TestCase
         self::assertNotNull($manager->resume($next->credential));
     }
 
-    public function testNumericMetadataNamesSurvivePersistenceAndRotation(): void
+    public function testNumericMetadataNamesAndFloatValuesSurvivePersistenceAndRotation(): void
     {
         self::requireSqlite();
         $manager = self::manager(SqliteDatabaseFixture::create());
         $subject = (new UuidFactory())->generate();
         $evidence = new AuthenticationEvidence(['password']);
-        $metadata = ['0' => 'zero', '42' => 'numeric', '001' => 'leading zero', 'device' => 'Browser'];
+        $metadata = [
+            '0' => 'zero',
+            '42' => 'numeric',
+            '001' => 'leading zero',
+            'device' => 'Browser',
+            'integralFloat' => 1.0,
+            'negativeZero' => -0.0,
+        ];
         $grant = $manager->create(
             $subject,
             $evidence,
@@ -197,7 +204,12 @@ final class DatabaseAuthSessionManagerTest extends TestCase
         );
 
         self::assertSame($metadata, $grant->session->metadata);
-        self::assertSame($metadata, $manager->resume($grant->credential)?->metadata);
+        $resumed = $manager->resume($grant->credential);
+        self::assertNotNull($resumed);
+        self::assertSame($metadata, $resumed->metadata);
+        $negativeZero = $resumed->metadata['negativeZero'];
+        self::assertIsFloat($negativeZero);
+        self::assertSame(-INF, fdiv(1.0, $negativeZero));
         self::assertSame($metadata, $manager->find($grant->session->uuid)?->metadata);
         self::assertSame($metadata, $manager->all($subject)[0]->metadata);
 

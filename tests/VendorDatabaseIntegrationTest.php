@@ -7,10 +7,12 @@ namespace Componenta\Auth\Session\Database\Tests;
 use Componenta\Auth\AuthenticationEvidence;
 use Componenta\Auth\Session\AuthSessionPolicy;
 use Componenta\Auth\Session\Database\CredentialKeyring;
+use Componenta\Auth\Session\Database\DatabaseAuthSessionConfig;
 use Componenta\Auth\Session\Database\DatabaseAuthSessionManager;
 use Componenta\Auth\Session\Database\DatabasePreAuthenticationManager;
 use Componenta\Auth\Session\Database\Tests\Support\MySqlDatabaseFixture;
 use Componenta\Auth\Session\Database\Tests\Support\PostgresDatabaseFixture;
+use Componenta\Auth\Session\Exception\PreAuthenticationLimitExceeded;
 use Componenta\Auth\Session\RevocationReason;
 use Componenta\Auth\Session\RotationReason;
 use Componenta\Clock\FrozenClock;
@@ -96,6 +98,37 @@ final class VendorDatabaseIntegrationTest extends TestCase
         ));
     }
 
+    #[DataProvider('databases')]
+    public function testAdmissionMigrationPreservesExistingPreAuthentication(string $driver): void
+    {
+        $database = self::database($driver);
+        self::reset($database, $driver);
+        self::schema($database, $driver);
+        $manager = new DatabasePreAuthenticationManager(
+            $database,
+            new UuidFactory(),
+            new FrozenClock('2030-01-01T00:00:00Z', 'UTC'),
+            self::keyring(),
+            new DatabaseAuthSessionConfig(preAuthenticationMaximumTransactions: 1),
+        );
+        $grant = $manager->create();
+        $database->execute('DROP TABLE auth_pre_authentication_admission');
+        $engine = $driver === 'mysql' ? 'mysql-8.4' : 'postgresql';
+
+        self::applySql($database, 'migrations/pre-authentication-admission-' . $engine . '.sql');
+
+        try {
+            $manager->create();
+            self::fail('Issuance must account for the existing transaction.');
+        } catch (PreAuthenticationLimitExceeded $exception) {
+            self::assertTrue($exception->capacityExceeded);
+        }
+
+        self::assertNotNull($manager->consume($grant->credential, $grant->requestToken));
+        $replacement = $manager->create();
+        self::assertNotNull($manager->verify($replacement->credential, $replacement->requestToken));
+    }
+
     /** @return iterable<string, array{string}> */
     public static function databases(): iterable
     {
@@ -127,12 +160,17 @@ final class VendorDatabaseIntegrationTest extends TestCase
         $file = $driver === 'mysql'
             ? 'mysql-8.4.sql'
             : 'postgresql.sql';
+        self::applySql($database, 'schema/' . $file);
+    }
+
+    private static function applySql(DatabaseInterface $database, string $resource): void
+    {
         $sql = file_get_contents(
-            dirname(__DIR__) . '/resources/schema/' . $file,
+            dirname(__DIR__) . '/resources/' . $resource,
         );
 
         if (!is_string($sql)) {
-            throw new \RuntimeException('Database schema is unavailable.');
+            throw new \RuntimeException('Database SQL resource is unavailable.');
         }
 
         foreach (array_filter(array_map('trim', explode(';', $sql))) as $query) {
@@ -145,6 +183,7 @@ final class VendorDatabaseIntegrationTest extends TestCase
         string $driver,
     ): void {
         $tables = [
+            'auth_pre_authentication_admission',
             'auth_pre_authentication_transactions',
             'auth_session_credential_tombstones',
             'auth_sessions',

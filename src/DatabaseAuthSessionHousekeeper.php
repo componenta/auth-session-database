@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Componenta\Auth\Session\Database;
 
+use Componenta\Auth\Session\Database\Internal\PreAuthenticationCleanup;
 use Cycle\Database\DatabaseInterface;
 use Cycle\Database\Query\SelectQuery;
 use Cycle\Database\Query\DeleteQuery;
@@ -28,13 +29,24 @@ final readonly class DatabaseAuthSessionHousekeeper
 
         $now = $this->clock->now()->setTimezone(new DateTimeZone('UTC'))
             ->format(DatabaseAuthSessionConfig::DATE_FORMAT);
+        $deleted = PreAuthenticationCleanup::expired(
+            $this->database,
+            $this->config->preAuthenticationTable,
+            $now,
+            $limit,
+        );
+
+        if ($deleted >= $limit) {
+            return $deleted;
+        }
+
         $tombstones = $this->database->select('credential_hash')->withDriver(
             $this->database->getDriver(DatabaseInterface::WRITE),
             $this->database->getPrefix(),
         )
             ->from($this->config->tombstoneTable)
             ->where('expires_at', '<=', $now)
-            ->limit($limit)
+            ->limit($limit - $deleted)
             ->run()
             ->fetchAll();
         $hashes = [];
@@ -45,12 +57,12 @@ final readonly class DatabaseAuthSessionHousekeeper
             }
         }
 
-        $deleted = $hashes === []
-            ? 0
-            : $this->database->delete($this->config->tombstoneTable)
+        if ($hashes !== []) {
+            $deleted += $this->database->delete($this->config->tombstoneTable)
                 ->where('credential_hash', 'IN', $hashes)
                 ->where('expires_at', '<=', $now)
                 ->run();
+        }
 
         if ($deleted >= $limit) {
             return $deleted;

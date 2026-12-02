@@ -42,11 +42,10 @@ A reauthentication time ahead of the wall clock does not satisfy a freshness
 requirement until that clock catches up. Non-reauthentication rotation still
 cannot extend the absolute expiry.
 
-Version 2 retains the schema published with version 1. Applications using a
-pre-1.0 development snapshot must update their application-owned schema migration
-to remove `auth_sessions.created_at`. Preserve `authenticated_at` and all other
-session data. The package does not run migrations or modify an application's
-database on installation.
+Applications using a pre-1.0 development snapshot must update their schema
+migration to remove `auth_sessions.created_at`. Preserve `authenticated_at` and
+all other session data. The package does not run migrations or modify an
+application's database on installation.
 
 Pre-authentication consumption rejects a proof that expires while its atomic
 claim is waiting for the database. Such a proof cannot authorize the caller even
@@ -66,6 +65,29 @@ Pre-authentication creation also checks the deadline after persistence. If
 issuance fails or expires after the row is written, the exact unpublished
 transaction is deleted by UUID and both credential hashes. Other transactions
 are not cancelled; no second clock reading is needed for compensation.
+
+### Pre-authentication admission
+
+The database manager admits up to 600 issuance attempts per 60-second window
+and stops new issuance once the table reaches 10,000 pre-authentication rows.
+Set `preAuthenticationRequestsPerMinute` and
+`preAuthenticationMaximumTransactions` on `DatabaseAuthSessionConfig` to change
+these limits. Use the same values and admission table for all processes writing
+to a given transaction table. Consuming a transaction frees storage capacity
+while the window continues to count its issuance.
+
+Each admitted attempt can remove up to 100 expired transactions before checking
+capacity. `DatabaseAuthSessionHousekeeper::cleanup()` includes the pre-authentication
+table in its shared deletion budget. At an issuance limit, `create()` throws
+`PreAuthenticationLimitExceeded` with a retry delay in seconds.
+
+Fresh installations use the complete schema in `resources/schema`. For an
+existing installation, apply the matching `pre-authentication-admission-*.sql`
+script in `resources/migrations` before deploying the new manager to every writer.
+The migration adds and initializes a singleton admission table. It preserves
+existing transactions and safely preserves the admission state when rerun.
+For installations with custom table names or a database prefix, use the
+configured physical name of `preAuthenticationAdmissionTable` in the migration.
 
 Grant compensation matches the session UUID, subject, generation and the
 credential hash paired with its stored key identifier in a single conditional

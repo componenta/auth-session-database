@@ -56,7 +56,9 @@ final readonly class DatabaseAuthSessionManager implements
         ): AuthSessionGrant {
             $this->acquireSubjectLock($subjectId);
             $now = $this->now();
-            $active = $this->activeRows($subjectId, $now);
+            $active = $policy->maximumConcurrentSessions === null
+                ? []
+                : $this->activeRows($subjectId, $now);
 
             if (
                 $policy->maximumConcurrentSessions !== null
@@ -905,7 +907,7 @@ final readonly class DatabaseAuthSessionManager implements
     /** @param array<array-key, mixed> $metadata */
     private static function encodeMetadata(array $metadata): string
     {
-        return json_encode($metadata, JSON_THROW_ON_ERROR);
+        return json_encode($metadata, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION);
     }
 
     /** @return array<array-key, scalar|null> */
