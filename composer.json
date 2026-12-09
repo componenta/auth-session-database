@@ -26,16 +26,6 @@
             "Componenta\\Auth\\Session\\Database\\Tests\\": "tests/"
         }
     },
-    "repositories": [
-        {
-            "type": "vcs",
-            "url": "https://github.com/componenta/auth.git"
-        },
-        {
-            "type": "vcs",
-            "url": "https://github.com/componenta/auth-session.git"
-        }
-    ],
     "minimum-stability": "stable",
     "prefer-stable": true,
     "extra": {
