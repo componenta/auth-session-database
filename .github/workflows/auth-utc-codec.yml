@@ -1,0 +1,196 @@
+name: Auth UTC codec
+
+on:
+  push:
+    branches: [refactor/shared-auth-utc-codec]
+    paths: [.github/workflows/auth-utc-codec.yml]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [auth-otp, auth-token, auth-totp, auth-remember-me, auth-webauthn, auth-session-database]
+        php: ['8.4', '8.5']
+        profile: [highest]
+        include:
+          - {package: auth-totp, php: '8.4', profile: lowest}
+          - {package: auth-totp, php: '8.5', profile: lowest}
+          - {package: auth-webauthn, php: '8.4', profile: lowest}
+          - {package: auth-webauthn, php: '8.5', profile: lowest}
+          - {package: auth-token, php: '8.4', profile: migration}
+
+    services:
+      mysql:
+        image: ${{ (matrix.package == 'auth-session-database' || matrix.profile == 'migration') && 'mysql:8.4' || '' }}
+        env:
+          MYSQL_ROOT_PASSWORD: ci-bootstrap-only
+          MYSQL_DATABASE: ${{ matrix.profile == 'migration' && 'auth_token_migration' || 'auth_session_test' }}
+          MYSQL_USER: migration
+          MYSQL_PASSWORD: migration
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=10s --health-timeout=5s --health-retries=10
+      postgres:
+        image: ${{ (matrix.package == 'auth-session-database' || matrix.profile == 'migration') && 'postgres:17' || '' }}
+        env:
+          POSTGRES_DB: ${{ matrix.profile == 'migration' && 'auth_token_migration' || 'auth_session_test' }}
+          POSTGRES_USER: migration
+          POSTGRES_PASSWORD: migration
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd="pg_isready -h 127.0.0.1 -U migration -d postgres"
+          --health-interval=10s --health-timeout=5s --health-retries=10
+
+    steps:
+      - name: Get the Auth source verification runner
+        if: matrix.profile != 'migration'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: componenta/auth
+          ref: c17f847767cd4e63db8c52d50c5ce7983dfe750f
+          fetch-depth: 2
+          path: .ci/auth
+          persist-credentials: false
+
+      - name: Get the exact Auth Token migration
+        if: matrix.profile == 'migration'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: componenta/auth-token
+          ref: 9d87935cc3c4eeead806c52c257dc3b876e07060
+          path: .ci/auth-token
+          persist-credentials: false
+
+      - name: Get the published Auth Token migration baseline
+        if: matrix.profile == 'migration'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: componenta/auth-token
+          ref: cdab84d468f8461f3acce8283a96eed89c5e1f92 # v1.0.0
+          path: .ci/auth-token/.migration-baseline
+          sparse-checkout: resources/schema
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: none
+          extensions: mbstring,pdo_sqlite,pdo_mysql,pdo_pgsql,sodium,openssl
+          tools: composer:v2
+
+      - name: Check the PostgreSQL 17 migration
+        if: matrix.profile == 'migration'
+        working-directory: .ci/auth-token
+        env:
+          MIGRATION_PORT: ${{ job.services.postgres.ports['5432'] }}
+        run: php tests/Support/check-binding-migration.php postgresql "$MIGRATION_PORT"
+
+      - name: Check the MySQL 8.4 migration
+        if: matrix.profile == 'migration'
+        working-directory: .ci/auth-token
+        env:
+          MIGRATION_PORT: ${{ job.services.mysql.ports['3306'] }}
+        run: php tests/Support/check-binding-migration.php mysql-8.4 "$MIGRATION_PORT"
+
+      - name: Verify the exact package and dependency revisions
+        if: matrix.profile != 'migration'
+        working-directory: .ci/auth/tests/compatibility
+        env:
+          PACKAGE: ${{ matrix.package }}
+          COMPOSER_PREFER_LOWEST: ${{ matrix.profile == 'lowest' && '1' || '0' }}
+          COMPOSER_PREFER_STABLE: '1'
+          AUTH_DATABASE_JUNIT: ${{ runner.temp }}/auth-session-database.xml
+          AUTH_SESSION_TEST_MYSQL_DSN: ${{ format('mysql:host=127.0.0.1;port={0};dbname=auth_session_test', job.services.mysql.ports['3306']) }}
+          AUTH_SESSION_TEST_MYSQL_USER: migration
+          AUTH_SESSION_TEST_MYSQL_PASSWORD: migration
+          AUTH_SESSION_TEST_PG_DATABASE: auth_session_test
+          AUTH_SESSION_TEST_PG_HOST: '127.0.0.1'
+          AUTH_SESSION_TEST_PG_PORT: ${{ job.services.postgres.ports['5432'] }}
+          AUTH_SESSION_TEST_PG_USER: migration
+          AUTH_SESSION_TEST_PG_PASSWORD: migration
+        run: |
+          jq '
+            .identity.reference = "875f04fae456c2fdb9b2c6ac12354dc374d32913"
+            | .["auth-session-http"].reference = "888537654fb246693f4b9c9f8b7587bce4a10c67"
+            | .["auth-otp"].reference = "0307066549fd12bf6a84306c89d6e6143e905c70"
+            | .["auth-token"] = {"reference": "9d87935cc3c4eeead806c52c257dc3b876e07060", "preview": "3.0.x-dev"}
+            | .["auth-totp"].reference = "84ce81423a13cb653f46b63130bd2dbf481a8607"
+            | .["auth-remember-me"].reference = "2b105fc66da7f3d9b0faa4dc76f1e675338a04ce"
+            | .["auth-webauthn"].reference = "4c62867e983b99a84fe3801fd717f5a9f716ffa1"
+            | .["auth-session-database"].reference = "40e73f0127cc2f636c54e63135d79ac86a395422"
+            | .clock = {"reference": "ceafcf80a96b1e9d232625469160f2c49d8647b2", "preview": "2.1.x-dev"}
+          ' auth-source-packages.json > auth-source-packages.next.json
+          mv auth-source-packages.next.json auth-source-packages.json
+
+          php <<'PHP'
+          <?php
+          declare(strict_types=1);
+
+          $runner = 'auth-source-graph.php';
+          $source = file_get_contents($runner);
+          if ($source === false) {
+              throw new RuntimeException('Cannot read the source verification runner.');
+          }
+
+          $source = str_replace('|auth|identity)\z/', '|auth|identity|clock)\z/', $source, $matches);
+          if ($matches !== 1) {
+              throw new RuntimeException('The runner package validation has changed.');
+          }
+
+          if (getenv('PACKAGE') === 'auth-session-database') {
+              $testCommand = <<<'PHP_SOURCE'
+          run([...$composer, 'test'], $directory);
+          PHP_SOURCE;
+              $reportCommand = <<<'PHP_SOURCE'
+          run([...$composer, 'test', '--', '--fail-on-skipped', '--log-junit', (string) getenv('AUTH_DATABASE_JUNIT')], $directory);
+          PHP_SOURCE;
+              $source = str_replace($testCommand, $reportCommand, $source, $matches);
+              if ($matches !== 1) {
+                  throw new RuntimeException('The runner test command has changed.');
+              }
+          }
+
+          if (file_put_contents($runner, $source) !== strlen($source)) {
+              throw new RuntimeException('Cannot configure the source verification runner.');
+          }
+          PHP
+
+          php auth-source-graph.php "$PACKAGE"
+
+      - name: Verify PHPUnit ran the MySQL and PostgreSQL cases
+        if: matrix.package == 'auth-session-database'
+        env:
+          AUTH_DATABASE_JUNIT: ${{ runner.temp }}/auth-session-database.xml
+        run: |
+          python3 - <<'PYTHON'
+          import os
+          import xml.etree.ElementTree as ET
+
+          report = ET.parse(os.environ['AUTH_DATABASE_JUNIT'])
+          cases = {case.attrib['name']: case for case in report.iter('testcase')}
+          scenarios = (
+              'testAuthenticationSessionLifecycle',
+              'testPreAuthenticationIsOneTime',
+              'testAdmissionMigrationPreservesExistingPreAuthentication',
+          )
+          for driver in ('mysql-8.4', 'postgresql'):
+              for scenario in scenarios:
+                  name = f'{scenario} with data set "{driver}"'
+                  if name not in cases or any(
+                      item.tag in ('failure', 'error', 'skipped') for item in cases[name]
+                  ):
+                      raise SystemExit(f'Expected passing database scenario: {name}')
+              print(f'{driver}: {len(scenarios)} integration cases passed')
+          PYTHON
