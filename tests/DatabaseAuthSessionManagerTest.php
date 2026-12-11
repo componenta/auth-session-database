@@ -744,6 +744,34 @@ final class DatabaseAuthSessionManagerTest extends TestCase
         self::assertSame('2030-01-01 00:30:00.100000', $resumed->idleExpiresAt->format('Y-m-d H:i:s.u'));
     }
 
+    public function testMalformedNullableReauthenticationTimestampHasItsOwnError(): void
+    {
+        self::requireSqlite();
+        $database = SqliteDatabaseFixture::create();
+        $manager = self::manager($database);
+        $grant = $manager->create(
+            (new UuidFactory())->generate(),
+            new AuthenticationEvidence(['password']),
+            new AuthSessionPolicy(1800, 28800),
+        );
+
+        $stored = $manager->resume($grant->credential);
+        self::assertNotNull($stored);
+        self::assertNull($stored->reauthenticatedAt);
+
+        $database->update('auth_sessions')
+            ->where('uuid', $grant->session->uuid->toString())
+            ->values(['reauthenticated_at' => '2030-02-29 00:00:00'])
+            ->run();
+
+        try {
+            $manager->resume($grant->credential);
+            self::fail('Invalid nullable timestamp was accepted.');
+        } catch (\UnexpectedValueException $error) {
+            self::assertSame('Authentication-session nullable timestamp is invalid.', $error->getMessage());
+        }
+    }
+
     private static function manager(
         \Cycle\Database\DatabaseInterface $database,
     ): DatabaseAuthSessionManager {
