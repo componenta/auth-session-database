@@ -17,6 +17,7 @@ use Componenta\Auth\Session\Exception\ConcurrentSessionRotationException;
 use Componenta\Auth\Session\RevocationReason;
 use Componenta\Auth\Session\RotationReason;
 use Componenta\Auth\Session\SessionCredential;
+use Componenta\Clock\UtcDateTimeCodec;
 use Componenta\Identity\Uuid;
 use Componenta\Identity\UuidFactoryInterface;
 use Componenta\Identity\UuidInterface;
@@ -103,11 +104,11 @@ final readonly class DatabaseAuthSessionManager implements
                 'credential_hash' => $credentialHash,
                 'credential_key_id' => $keyId,
                 'credential_generation' => 1,
-                'authenticated_at' => $this->format($now),
+                'authenticated_at' => UtcDateTimeCodec::format($now),
                 'reauthenticated_at' => null,
-                'last_active_at' => $this->format($now),
-                'idle_expires_at' => $this->format($idleExpiresAt),
-                'absolute_expires_at' => $this->format($absoluteExpiresAt),
+                'last_active_at' => UtcDateTimeCodec::format($now),
+                'idle_expires_at' => UtcDateTimeCodec::format($idleExpiresAt),
+                'absolute_expires_at' => UtcDateTimeCodec::format($absoluteExpiresAt),
                 'evidence' => self::encodeEvidence($evidence),
                 'reauthentication_evidence' => null,
                 'metadata' => self::encodeMetadata($metadata),
@@ -175,7 +176,7 @@ final readonly class DatabaseAuthSessionManager implements
         $now = $this->now();
 
         if (!$this->isActiveRow($row, $now)) {
-            $formattedNow = $this->format($now);
+            $formattedNow = UtcDateTimeCodec::format($now);
             $this->database->update($this->config->sessionTable)
                 ->where('uuid', self::stringValue($row, 'uuid'))
                 ->where('revoked_at', null)
@@ -225,15 +226,15 @@ final readonly class DatabaseAuthSessionManager implements
                 ->where('uuid', $observed->uuid->toString())
                 ->where('subject_uuid', $observed->subjectId->toString())
                 ->where('credential_generation', $observed->credentialGeneration)
-                ->where('last_active_at', $this->format($observed->lastActiveAt))
-                ->where('idle_expires_at', $this->format($observed->idleExpiresAt))
-                ->where('absolute_expires_at', $this->format($observed->absoluteExpiresAt))
+                ->where('last_active_at', UtcDateTimeCodec::format($observed->lastActiveAt))
+                ->where('idle_expires_at', UtcDateTimeCodec::format($observed->idleExpiresAt))
+                ->where('absolute_expires_at', UtcDateTimeCodec::format($observed->absoluteExpiresAt))
                 ->where('revoked_at', null)
-                ->where('idle_expires_at', '>', $this->format($now))
-                ->where('absolute_expires_at', '>', $this->format($now))
+                ->where('idle_expires_at', '>', UtcDateTimeCodec::format($now))
+                ->where('absolute_expires_at', '>', UtcDateTimeCodec::format($now))
                 ->values([
-                    'last_active_at' => $this->format($now),
-                    'idle_expires_at' => $this->format($idleExpiresAt),
+                    'last_active_at' => UtcDateTimeCodec::format($now),
+                    'idle_expires_at' => UtcDateTimeCodec::format($idleExpiresAt),
                 ])
                 ->run();
 
@@ -314,7 +315,7 @@ final readonly class DatabaseAuthSessionManager implements
                 'credential_key_id' => $oldKeyId,
                 'session_uuid' => $observed->uuid->toString(),
                 'replaced_generation' => $generation,
-                'expires_at' => $this->format(
+                'expires_at' => UtcDateTimeCodec::format(
                     $now->modify(sprintf('+%d seconds', $this->config->tombstoneTtl)),
                 ),
             ])->onConflict(
@@ -407,10 +408,10 @@ final readonly class DatabaseAuthSessionManager implements
                             ),
                     'reauthenticated_at' => $reauthenticatedAt === null
                         ? null
-                        : $this->format($reauthenticatedAt),
-                    'last_active_at' => $this->format($now),
-                    'idle_expires_at' => $this->format($idleExpiresAt),
-                    'absolute_expires_at' => $this->format($absoluteExpiresAt),
+                        : UtcDateTimeCodec::format($reauthenticatedAt),
+                    'last_active_at' => UtcDateTimeCodec::format($now),
+                    'idle_expires_at' => UtcDateTimeCodec::format($idleExpiresAt),
+                    'absolute_expires_at' => UtcDateTimeCodec::format($absoluteExpiresAt),
                 ])
                 ->run();
 
@@ -499,7 +500,7 @@ final readonly class DatabaseAuthSessionManager implements
             })
             ->where('revoked_at', null)
             ->values([
-                'revoked_at' => $this->format($now),
+                'revoked_at' => UtcDateTimeCodec::format($now),
                 'revocation_reason' => $reason->value,
             ])
             ->run();
@@ -576,7 +577,7 @@ final readonly class DatabaseAuthSessionManager implements
             $now = $this->now();
 
             $query->values([
-                'revoked_at' => $this->format($now),
+                'revoked_at' => UtcDateTimeCodec::format($now),
                 'revocation_reason' => $reason->value,
             ])->run();
         });
@@ -667,8 +668,8 @@ final readonly class DatabaseAuthSessionManager implements
             ->from($this->config->sessionTable)
             ->where('subject_uuid', $subjectId->toString())
             ->where('revoked_at', null)
-            ->where('idle_expires_at', '>', $this->format($now))
-            ->where('absolute_expires_at', '>', $this->format($now))
+            ->where('idle_expires_at', '>', UtcDateTimeCodec::format($now))
+            ->where('absolute_expires_at', '>', UtcDateTimeCodec::format($now))
             ->orderBy('authenticated_at', 'ASC')
             ->run()
             ->fetchAll();
@@ -729,7 +730,7 @@ final readonly class DatabaseAuthSessionManager implements
             ->where('uuid', $uuid)
             ->where('revoked_at', null)
             ->values([
-                'revoked_at' => $this->format($now),
+                'revoked_at' => UtcDateTimeCodec::format($now),
                 'revocation_reason' => $reason->value,
             ])
             ->run();
@@ -792,18 +793,10 @@ final readonly class DatabaseAuthSessionManager implements
         return $interval;
     }
 
-    private function format(DateTimeImmutable $value): string
-    {
-        return $value->setTimezone(new DateTimeZone('UTC'))
-            ->format(DatabaseAuthSessionConfig::DATE_FORMAT);
-    }
-
     private function date(string $value): DateTimeImmutable
     {
-        return self::parseDatabaseDate(
-            $value,
-            'Authentication-session timestamp is invalid.',
-        );
+        return UtcDateTimeCodec::parse($value)
+            ?? throw new \UnexpectedValueException('Authentication-session timestamp is invalid.');
     }
 
     private static function nullableDate(mixed $value): ?DateTimeImmutable
@@ -812,40 +805,10 @@ final readonly class DatabaseAuthSessionManager implements
             return null;
         }
 
-        if (!is_string($value)) {
-            throw new \UnexpectedValueException(
-                'Authentication-session nullable timestamp is invalid.',
-            );
-        }
+        $date = is_string($value) ? UtcDateTimeCodec::parse($value) : null;
 
-        return self::parseDatabaseDate(
-            $value,
-            'Authentication-session nullable timestamp is invalid.',
-        );
-    }
-
-    private static function parseDatabaseDate(
-        string $value,
-        string $error,
-    ): DateTimeImmutable {
-        $timezone = new DateTimeZone('UTC');
-
-        foreach ([
-            '!Y-m-d H:i:s.u',
-            '!Y-m-d H:i:s',
-        ] as $format) {
-            $date = DateTimeImmutable::createFromFormat(
-                $format,
-                $value,
-                $timezone,
-            );
-
-            if ($date instanceof DateTimeImmutable && DateTimeImmutable::getLastErrors() === false) {
-                return $date;
-            }
-        }
-
-        throw new \UnexpectedValueException($error);
+        return $date
+            ?? throw new \UnexpectedValueException('Authentication-session nullable timestamp is invalid.');
     }
 
     private static function encodeEvidence(AuthenticationEvidence $evidence): string

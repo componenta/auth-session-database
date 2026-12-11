@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace Componenta\Auth\Session\Database;
 
 use Componenta\Auth\Session\Database\Internal\PreAuthenticationCleanup;
+use Componenta\Clock\UtcDateTimeCodec;
 use Cycle\Database\DatabaseInterface;
 use Cycle\Database\Query\SelectQuery;
 use Cycle\Database\Query\DeleteQuery;
-use DateTimeZone;
 use Psr\Clock\ClockInterface;
 
 final readonly class DatabaseAuthSessionHousekeeper
@@ -27,8 +27,7 @@ final readonly class DatabaseAuthSessionHousekeeper
             );
         }
 
-        $now = $this->clock->now()->setTimezone(new DateTimeZone('UTC'))
-            ->format(DatabaseAuthSessionConfig::DATE_FORMAT);
+        $now = UtcDateTimeCodec::format($this->clock->now());
         $deleted = PreAuthenticationCleanup::expired(
             $this->database,
             $this->config->preAuthenticationTable,

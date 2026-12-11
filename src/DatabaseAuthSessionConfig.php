@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Componenta\Auth\Session\Database;
 
+use Componenta\Clock\UtcDateTimeCodec;
+
 final readonly class DatabaseAuthSessionConfig
 {
-    public const string DATE_FORMAT = 'Y-m-d H:i:s.u';
+    public const string DATE_FORMAT = UtcDateTimeCodec::FORMAT;
 
     public function __construct(
         public string $sessionTable = 'auth_sessions',

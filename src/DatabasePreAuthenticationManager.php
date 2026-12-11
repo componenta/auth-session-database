@@ -12,6 +12,7 @@ use Componenta\Auth\Session\PreAuthenticationGrant;
 use Componenta\Auth\Session\PreAuthenticationManagerInterface;
 use Componenta\Auth\Session\PreAuthenticationRequestToken;
 use Componenta\Auth\Session\PreAuthenticationTransaction;
+use Componenta\Clock\UtcDateTimeCodec;
 use Componenta\Identity\Uuid;
 use Componenta\Identity\UuidFactoryInterface;
 use Cycle\Database\DatabaseInterface;
@@ -56,7 +57,7 @@ final readonly class DatabasePreAuthenticationManager implements
             PreAuthenticationCleanup::expired(
                 $this->database,
                 $this->config->preAuthenticationTable,
-                $this->format($now),
+                UtcDateTimeCodec::format($now),
                 self::ISSUANCE_CLEANUP_BATCH,
             );
 
@@ -138,7 +139,7 @@ final readonly class DatabasePreAuthenticationManager implements
             ->where('uuid', $uuid)
             ->where('credential_hash', $credentialHash)
             ->where('request_token_hash', $requestHash)
-            ->where('expires_at', '>', $this->format($now))
+            ->where('expires_at', '>', UtcDateTimeCodec::format($now))
             ->run();
 
         if ($affected !== 1) {
@@ -239,7 +240,7 @@ final readonly class DatabasePreAuthenticationManager implements
         return PreAuthenticationCleanup::expired(
             $this->database,
             $this->config->preAuthenticationTable,
-            $this->format($this->now()),
+            UtcDateTimeCodec::format($this->now()),
             $limit,
         );
     }
@@ -330,8 +331,8 @@ final readonly class DatabasePreAuthenticationManager implements
             'credential_key_id' => $keyId,
             'request_token_hash' => $this->keyring->hashPreAuthenticationRequestToken($requestToken),
             'request_token_key_id' => $keyId,
-            'created_at' => $this->format($now),
-            'expires_at' => $this->format($expiresAt),
+            'created_at' => UtcDateTimeCodec::format($now),
+            'expires_at' => UtcDateTimeCodec::format($expiresAt),
         ])->run();
 
         if ($expiresAt <= $this->now()) {
@@ -357,34 +358,10 @@ final readonly class DatabasePreAuthenticationManager implements
         return $this->clock->now()->setTimezone(new DateTimeZone('UTC'));
     }
 
-    private function format(DateTimeImmutable $date): string
-    {
-        return $date->setTimezone(new DateTimeZone('UTC'))
-            ->format(DatabaseAuthSessionConfig::DATE_FORMAT);
-    }
-
     private function date(string $value): DateTimeImmutable
     {
-        $timezone = new DateTimeZone('UTC');
-
-        foreach ([
-            '!Y-m-d H:i:s.u',
-            '!Y-m-d H:i:s',
-        ] as $format) {
-            $date = DateTimeImmutable::createFromFormat(
-                $format,
-                $value,
-                $timezone,
-            );
-
-            if ($date instanceof DateTimeImmutable && DateTimeImmutable::getLastErrors() === false) {
-                return $date;
-            }
-        }
-
-        throw new \UnexpectedValueException(
-            'Pre-authentication timestamp is invalid.',
-        );
+        return UtcDateTimeCodec::parse($value)
+            ?? throw new \UnexpectedValueException('Pre-authentication timestamp is invalid.');
     }
 
     /** @param array<array-key, mixed> $row */
