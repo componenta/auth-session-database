@@ -19,6 +19,7 @@ use Componenta\Auth\Session\RotationReason;
 use Componenta\Auth\Session\SessionCredential;
 use Componenta\Clock\UtcDateTimeCodec;
 use Componenta\Database\Row;
+use Componenta\Database\WriterSelect;
 use Componenta\Identity\Uuid;
 use Componenta\Identity\UuidFactoryInterface;
 use Componenta\Identity\UuidInterface;
@@ -524,10 +525,12 @@ final readonly class DatabaseAuthSessionManager implements
         }
 
         $candidates = $this->keyring->candidates($credential);
-        $row = $this->database->select(['session_uuid', 'expires_at', 'credential_key_id', 'credential_hash'])->withDriver(
-            $this->database->getDriver(DatabaseInterface::WRITE),
-            $this->database->getPrefix(),
-        )
+        $row = WriterSelect::create($this->database, [
+            'session_uuid',
+            'expires_at',
+            'credential_key_id',
+            'credential_hash',
+        ])
             ->from($this->config->tombstoneTable)
             ->where('credential_hash', 'IN', array_values($candidates))
             ->run()
@@ -660,10 +663,7 @@ final readonly class DatabaseAuthSessionManager implements
         UuidInterface $subjectId,
         DateTimeImmutable $now,
     ): array {
-        $rows = $this->database->select()->withDriver(
-            $this->database->getDriver(DatabaseInterface::WRITE),
-            $this->database->getPrefix(),
-        )
+        $rows = WriterSelect::create($this->database)
             ->from($this->config->sessionTable)
             ->where('subject_uuid', $subjectId->toString())
             ->where('revoked_at', null)
@@ -679,10 +679,7 @@ final readonly class DatabaseAuthSessionManager implements
     /** @return array<array-key, mixed>|null */
     private function rowByUuid(UuidInterface $uuid): ?array
     {
-        $row = $this->database->select()->withDriver(
-            $this->database->getDriver(DatabaseInterface::WRITE),
-            $this->database->getPrefix(),
-        )
+        $row = WriterSelect::create($this->database)
             ->from($this->config->sessionTable)
             ->where('uuid', $uuid->toString())
             ->run()
@@ -697,10 +694,7 @@ final readonly class DatabaseAuthSessionManager implements
         SessionCredential $credential,
     ): ?array {
         $candidates = $this->keyring->candidates($credential);
-        $row = $this->database->select()->withDriver(
-            $this->database->getDriver(DatabaseInterface::WRITE),
-            $this->database->getPrefix(),
-        )
+        $row = WriterSelect::create($this->database)
             ->from($this->config->sessionTable)
             ->where('credential_hash', 'IN', array_values($candidates))
             ->where('revoked_at', null)

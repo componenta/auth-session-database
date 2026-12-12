@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Componenta\Auth\Session\Database;
 
 use Componenta\Clock\UtcDateTimeCodec;
+use Componenta\Database\TableName;
 
 final readonly class DatabaseAuthSessionConfig
 {
@@ -27,7 +28,7 @@ final readonly class DatabaseAuthSessionConfig
             $this->preAuthenticationTable,
             $this->preAuthenticationAdmissionTable,
         ] as $identifier) {
-            if (preg_match('/\A[A-Za-z_][A-Za-z0-9_]*\z/D', $identifier) !== 1) {
+            if (!TableName::isSimple($identifier)) {
                 throw new \InvalidArgumentException(
                     'Authentication-session table name is invalid.',
                 );

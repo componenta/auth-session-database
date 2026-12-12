@@ -14,6 +14,7 @@ use Componenta\Auth\Session\PreAuthenticationRequestToken;
 use Componenta\Auth\Session\PreAuthenticationTransaction;
 use Componenta\Clock\UtcDateTimeCodec;
 use Componenta\Database\Row;
+use Componenta\Database\WriterSelect;
 use Componenta\Identity\Uuid;
 use Componenta\Identity\UuidFactoryInterface;
 use Cycle\Database\DatabaseInterface;
@@ -169,10 +170,7 @@ final readonly class DatabasePreAuthenticationManager implements
     ): ?array {
         $credentialCandidates = $this->keyring
             ->preAuthenticationCredentialCandidates($credential);
-        $row = $this->database->select()->withDriver(
-            $this->database->getDriver(DatabaseInterface::WRITE),
-            $this->database->getPrefix(),
-        )
+        $row = WriterSelect::create($this->database)
             ->from($this->config->preAuthenticationTable)
             ->where(
                 'credential_hash',
@@ -262,10 +260,7 @@ final readonly class DatabasePreAuthenticationManager implements
 
     private function reserveIssuance(int $now): ?PreAuthenticationLimitExceeded
     {
-        $rows = $this->database->select(['window_ends_at', 'request_count'])->withDriver(
-            $this->database->getDriver(DatabaseInterface::WRITE),
-            $this->database->getPrefix(),
-        )
+        $rows = WriterSelect::create($this->database, ['window_ends_at', 'request_count'])
             ->from($this->config->preAuthenticationAdmissionTable)
             ->where('id', self::ADMISSION_ID)
             ->forUpdate()
@@ -304,10 +299,7 @@ final readonly class DatabasePreAuthenticationManager implements
     {
         // The last permitted row bounds the scan even when migrating a larger
         // table. A locking read avoids an older MySQL transaction snapshot.
-        return $this->database->select('uuid')->withDriver(
-            $this->database->getDriver(DatabaseInterface::WRITE),
-            $this->database->getPrefix(),
-        )
+        return WriterSelect::create($this->database, 'uuid')
             ->from($this->config->preAuthenticationTable)
             ->orderBy('uuid', 'ASC')
             ->offset($this->config->preAuthenticationMaximumTransactions - 1)
