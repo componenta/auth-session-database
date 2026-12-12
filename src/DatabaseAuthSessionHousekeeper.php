@@ -6,6 +6,7 @@ namespace Componenta\Auth\Session\Database;
 
 use Componenta\Auth\Session\Database\Internal\PreAuthenticationCleanup;
 use Componenta\Clock\UtcDateTimeCodec;
+use Componenta\Database\BatchDelete;
 use Cycle\Database\DatabaseInterface;
 use Cycle\Database\Query\SelectQuery;
 use Cycle\Database\Query\DeleteQuery;
@@ -39,69 +40,36 @@ final readonly class DatabaseAuthSessionHousekeeper
             return $deleted;
         }
 
-        $tombstones = $this->database->select('credential_hash')->withDriver(
-            $this->database->getDriver(DatabaseInterface::WRITE),
-            $this->database->getPrefix(),
-        )
-            ->from($this->config->tombstoneTable)
-            ->where('expires_at', '<=', $now)
-            ->limit($limit - $deleted)
-            ->run()
-            ->fetchAll();
-        $hashes = [];
-
-        foreach ($tombstones as $row) {
-            if (is_array($row) && is_string($row['credential_hash'] ?? null)) {
-                $hashes[] = $row['credential_hash'];
-            }
-        }
-
-        if ($hashes !== []) {
-            $deleted += $this->database->delete($this->config->tombstoneTable)
-                ->where('credential_hash', 'IN', $hashes)
-                ->where('expires_at', '<=', $now)
-                ->run();
-        }
+        $expired = static function (SelectQuery|DeleteQuery $query) use ($now): void {
+            $query->where('expires_at', '<=', $now);
+        };
+        $deleted += BatchDelete::byStringId(
+            $this->database,
+            $this->config->tombstoneTable,
+            'credential_hash',
+            $limit - $deleted,
+            $expired,
+            recheck: $expired,
+        );
 
         if ($deleted >= $limit) {
             return $deleted;
         }
 
-        $remaining = $limit - $deleted;
-        $query = $this->database->select('uuid')->withDriver(
-            $this->database->getDriver(DatabaseInterface::WRITE),
-            $this->database->getPrefix(),
+        // Activity or reauthentication may have renewed a selected row.
+        $inactive = static function (SelectQuery|DeleteQuery $query) use ($now): void {
+            $query->where('revoked_at', '!=', null)
+                ->orWhere('idle_expires_at', '<=', $now)
+                ->orWhere('absolute_expires_at', '<=', $now);
+        };
+
+        return $deleted + BatchDelete::byStringId(
+            $this->database,
+            $this->config->sessionTable,
+            'uuid',
+            $limit - $deleted,
+            $inactive,
+            recheck: $inactive,
         );
-
-        $rows = $query->from($this->config->sessionTable)
-            ->where(static function (SelectQuery $query) use ($now): void {
-                $query->where('revoked_at', '!=', null)
-                    ->orWhere('idle_expires_at', '<=', $now)
-                    ->orWhere('absolute_expires_at', '<=', $now);
-            })
-            ->limit($remaining)
-            ->run()
-            ->fetchAll();
-        $uuids = [];
-
-        foreach ($rows as $row) {
-            if (is_array($row) && is_string($row['uuid'] ?? null)) {
-                $uuids[] = $row['uuid'];
-            }
-        }
-
-        if ($uuids === []) {
-            return $deleted;
-        }
-
-        return $deleted + $this->database->delete($this->config->sessionTable)
-            ->where('uuid', 'IN', $uuids)
-            // Activity or reauthentication may have renewed a selected row.
-            ->where(static function (DeleteQuery $query) use ($now): void {
-                $query->where('revoked_at', '!=', null)
-                    ->orWhere('idle_expires_at', '<=', $now)
-                    ->orWhere('absolute_expires_at', '<=', $now);
-            })
-            ->run();
     }
 }

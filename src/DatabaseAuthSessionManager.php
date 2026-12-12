@@ -18,6 +18,7 @@ use Componenta\Auth\Session\RevocationReason;
 use Componenta\Auth\Session\RotationReason;
 use Componenta\Auth\Session\SessionCredential;
 use Componenta\Clock\UtcDateTimeCodec;
+use Componenta\Database\Row;
 use Componenta\Identity\Uuid;
 use Componenta\Identity\UuidFactoryInterface;
 use Componenta\Identity\UuidInterface;
@@ -76,7 +77,7 @@ final readonly class DatabaseAuthSessionManager implements
 
                 foreach (array_slice($active, 0, $revoke) as $row) {
                     $this->revokeUuid(
-                        self::stringValue($row, 'uuid'),
+                        Row::stringValue($row, 'uuid'),
                         RevocationReason::Superseded,
                         $now,
                     );
@@ -178,7 +179,7 @@ final readonly class DatabaseAuthSessionManager implements
         if (!$this->isActiveRow($row, $now)) {
             $formattedNow = UtcDateTimeCodec::format($now);
             $this->database->update($this->config->sessionTable)
-                ->where('uuid', self::stringValue($row, 'uuid'))
+                ->where('uuid', Row::stringValue($row, 'uuid'))
                 ->where('revoked_at', null)
                 // A touch or rotation may have renewed the selected snapshot.
                 ->where(static function (UpdateQuery $query) use ($formattedNow): void {
@@ -281,14 +282,14 @@ final readonly class DatabaseAuthSessionManager implements
                 );
             }
 
-            $subjectId = Uuid::fromString(self::stringValue($row, 'subject_uuid'));
+            $subjectId = Uuid::fromString(Row::stringValue($row, 'subject_uuid'));
             if (!$subjectId->equals($observed->subjectId)) {
                 throw new \InvalidArgumentException(
                     'Authentication session subject does not match the stored session.',
                 );
             }
 
-            $generation = self::intValue($row, 'credential_generation');
+            $generation = Row::intValue($row, 'credential_generation');
 
             if ($generation !== $observed->credentialGeneration) {
                 throw new ConcurrentSessionRotationException(
@@ -298,7 +299,7 @@ final readonly class DatabaseAuthSessionManager implements
 
             $now = $this->now();
             $lastActiveAt = $this->date(
-                self::stringValue($row, 'last_active_at'),
+                Row::stringValue($row, 'last_active_at'),
             );
 
             if ($now < $lastActiveAt) {
@@ -307,8 +308,8 @@ final readonly class DatabaseAuthSessionManager implements
                 $now = $lastActiveAt;
             }
 
-            $oldHash = self::stringValue($row, 'credential_hash');
-            $oldKeyId = self::stringValue($row, 'credential_key_id');
+            $oldHash = Row::stringValue($row, 'credential_hash');
+            $oldKeyId = Row::stringValue($row, 'credential_key_id');
 
             $this->database->insert($this->config->tombstoneTable)->values([
                 'credential_hash' => $oldHash,
@@ -326,7 +327,7 @@ final readonly class DatabaseAuthSessionManager implements
             $keyId = $this->keyring->currentKeyId;
             $newHash = $this->keyring->hash($credential);
             $absoluteExpiresAt = $this->date(
-                self::stringValue($row, 'absolute_expires_at'),
+                Row::stringValue($row, 'absolute_expires_at'),
             );
 
             if ($reason === RotationReason::Reauthentication) {
@@ -346,7 +347,7 @@ final readonly class DatabaseAuthSessionManager implements
                     : self::idleWindow(
                         $lastActiveAt,
                         $this->date(
-                            self::stringValue($row, 'idle_expires_at'),
+                            Row::stringValue($row, 'idle_expires_at'),
                         ),
                     );
 
@@ -368,7 +369,7 @@ final readonly class DatabaseAuthSessionManager implements
             }
 
             $currentEvidence = AuthenticationEvidence::fromJson(
-                self::stringValue($row, 'evidence'),
+                Row::stringValue($row, 'evidence'),
             );
 
             if ($reason === RotationReason::Reauthentication) {
@@ -391,9 +392,9 @@ final readonly class DatabaseAuthSessionManager implements
                 ->where('subject_uuid', $subjectId->toString())
                 ->where('credential_hash', $oldHash)
                 // A concurrent touch must not be overwritten using a stale idle window.
-                ->where('last_active_at', self::stringValue($row, 'last_active_at'))
-                ->where('idle_expires_at', self::stringValue($row, 'idle_expires_at'))
-                ->where('absolute_expires_at', self::stringValue($row, 'absolute_expires_at'))
+                ->where('last_active_at', Row::stringValue($row, 'last_active_at'))
+                ->where('idle_expires_at', Row::stringValue($row, 'idle_expires_at'))
+                ->where('absolute_expires_at', Row::stringValue($row, 'absolute_expires_at'))
                 ->where('revoked_at', null)
                 ->values([
                     'credential_hash' => $newHash,
@@ -433,12 +434,12 @@ final readonly class DatabaseAuthSessionManager implements
                     $subjectId,
                     $effectiveEvidence,
                     $generation + 1,
-                    $this->date(self::stringValue($row, 'authenticated_at')),
+                    $this->date(Row::stringValue($row, 'authenticated_at')),
                     $reauthenticatedAt,
                     $now,
                     $idleExpiresAt,
                     $absoluteExpiresAt,
-                    self::decodeMetadata(self::stringValue($row, 'metadata')),
+                    self::decodeMetadata(Row::stringValue($row, 'metadata')),
                     reauthenticationEvidence: $reauthenticationEvidence,
                 ),
                 $credential,
@@ -514,7 +515,7 @@ final readonly class DatabaseAuthSessionManager implements
 
         if ($row !== null) {
             $this->revokeUuid(
-                self::stringValue($row, 'uuid'),
+                Row::stringValue($row, 'uuid'),
                 $reason,
                 $this->now(),
             );
@@ -536,16 +537,16 @@ final readonly class DatabaseAuthSessionManager implements
             return;
         }
 
-        $keyId = self::stringValue($row, 'credential_key_id');
+        $keyId = Row::stringValue($row, 'credential_key_id');
         $candidate = $candidates[$keyId] ?? null;
-        if (!is_string($candidate) || !hash_equals(self::stringValue($row, 'credential_hash'), $candidate)) {
+        if (!is_string($candidate) || !hash_equals(Row::stringValue($row, 'credential_hash'), $candidate)) {
             return;
         }
 
         $now = $this->now();
-        if ($this->date(self::stringValue($row, 'expires_at')) > $now) {
+        if ($this->date(Row::stringValue($row, 'expires_at')) > $now) {
             $this->revokeUuid(
-                self::stringValue($row, 'session_uuid'),
+                Row::stringValue($row, 'session_uuid'),
                 $reason,
                 $now,
             );
@@ -589,14 +590,14 @@ final readonly class DatabaseAuthSessionManager implements
         if (
             $row === null
             || !$this->isActiveRow($row, $this->now())
-            || !Uuid::fromString(self::stringValue($row, 'subject_uuid'))->equals($grant->session->subjectId)
-            || self::intValue($row, 'credential_generation')
+            || !Uuid::fromString(Row::stringValue($row, 'subject_uuid'))->equals($grant->session->subjectId)
+            || Row::intValue($row, 'credential_generation')
                 !== $grant->session->credentialGeneration
         ) {
             return false;
         }
 
-        $keyId = self::stringValue($row, 'credential_key_id');
+        $keyId = Row::stringValue($row, 'credential_key_id');
 
         try {
             $expected = $this->keyring->hash($grant->credential, $keyId);
@@ -605,7 +606,7 @@ final readonly class DatabaseAuthSessionManager implements
         }
 
         return hash_equals(
-            self::stringValue($row, 'credential_hash'),
+            Row::stringValue($row, 'credential_hash'),
             $expected,
         );
     }
@@ -710,11 +711,11 @@ final readonly class DatabaseAuthSessionManager implements
             return null;
         }
 
-        $keyId = self::stringValue($row, 'credential_key_id');
+        $keyId = Row::stringValue($row, 'credential_key_id');
         $candidate = $candidates[$keyId] ?? null;
 
         return is_string($candidate)
-            && hash_equals(self::stringValue($row, 'credential_hash'), $candidate)
+            && hash_equals(Row::stringValue($row, 'credential_hash'), $candidate)
                 ? $row
                 : null;
     }
@@ -740,24 +741,24 @@ final readonly class DatabaseAuthSessionManager implements
         DateTimeImmutable $now,
     ): bool {
         return ($row['revoked_at'] ?? null) === null
-            && $this->date(self::stringValue($row, 'idle_expires_at')) > $now
-            && $this->date(self::stringValue($row, 'absolute_expires_at')) > $now;
+            && $this->date(Row::stringValue($row, 'idle_expires_at')) > $now
+            && $this->date(Row::stringValue($row, 'absolute_expires_at')) > $now;
     }
 
     /** @param array<array-key, mixed> $row */
     private function hydrate(array $row): AuthSession
     {
         return new AuthSession(
-            Uuid::fromString(self::stringValue($row, 'uuid')),
-            Uuid::fromString(self::stringValue($row, 'subject_uuid')),
-            AuthenticationEvidence::fromJson(self::stringValue($row, 'evidence')),
-            self::intValue($row, 'credential_generation'),
-            $this->date(self::stringValue($row, 'authenticated_at')),
+            Uuid::fromString(Row::stringValue($row, 'uuid')),
+            Uuid::fromString(Row::stringValue($row, 'subject_uuid')),
+            AuthenticationEvidence::fromJson(Row::stringValue($row, 'evidence')),
+            Row::intValue($row, 'credential_generation'),
+            $this->date(Row::stringValue($row, 'authenticated_at')),
             self::nullableDate($row['reauthenticated_at'] ?? null),
-            $this->date(self::stringValue($row, 'last_active_at')),
-            $this->date(self::stringValue($row, 'idle_expires_at')),
-            $this->date(self::stringValue($row, 'absolute_expires_at')),
-            self::decodeMetadata(self::stringValue($row, 'metadata')),
+            $this->date(Row::stringValue($row, 'last_active_at')),
+            $this->date(Row::stringValue($row, 'idle_expires_at')),
+            $this->date(Row::stringValue($row, 'absolute_expires_at')),
+            self::decodeMetadata(Row::stringValue($row, 'metadata')),
             reauthenticationEvidence: self::decodeNullableEvidence(
                 $row['reauthentication_evidence'] ?? null,
             ),
@@ -855,35 +856,5 @@ final readonly class DatabaseAuthSessionManager implements
         }
 
         return $result;
-    }
-
-    /** @param array<array-key, mixed> $row */
-    private static function stringValue(array $row, string $key): string
-    {
-        $value = $row[$key] ?? null;
-
-        if (!is_string($value) && !is_int($value)) {
-            throw new \UnexpectedValueException(sprintf(
-                'Database column "%s" must contain a string-compatible value.',
-                $key,
-            ));
-        }
-
-        return (string) $value;
-    }
-
-    /** @param array<array-key, mixed> $row */
-    private static function intValue(array $row, string $key): int
-    {
-        $value = $row[$key] ?? null;
-
-        if (!is_int($value) && !(is_string($value) && ctype_digit($value))) {
-            throw new \UnexpectedValueException(sprintf(
-                'Database column "%s" must contain an integer.',
-                $key,
-            ));
-        }
-
-        return (int) $value;
     }
 }

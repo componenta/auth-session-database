@@ -13,6 +13,7 @@ use Componenta\Auth\Session\PreAuthenticationManagerInterface;
 use Componenta\Auth\Session\PreAuthenticationRequestToken;
 use Componenta\Auth\Session\PreAuthenticationTransaction;
 use Componenta\Clock\UtcDateTimeCodec;
+use Componenta\Database\Row;
 use Componenta\Identity\Uuid;
 use Componenta\Identity\UuidFactoryInterface;
 use Cycle\Database\DatabaseInterface;
@@ -110,9 +111,9 @@ final readonly class DatabasePreAuthenticationManager implements
         }
 
         return new PreAuthenticationTransaction(
-            Uuid::fromString(self::stringValue($row, 'uuid')),
-            $this->date(self::stringValue($row, 'created_at')),
-            $this->date(self::stringValue($row, 'expires_at')),
+            Uuid::fromString(Row::stringValue($row, 'uuid')),
+            $this->date(Row::stringValue($row, 'created_at')),
+            $this->date(Row::stringValue($row, 'expires_at')),
         );
     }
 
@@ -130,9 +131,9 @@ final readonly class DatabasePreAuthenticationManager implements
         }
 
         $now = $this->now();
-        $uuid = self::stringValue($row, 'uuid');
-        $credentialHash = self::stringValue($row, 'credential_hash');
-        $requestHash = self::stringValue($row, 'request_token_hash');
+        $uuid = Row::stringValue($row, 'uuid');
+        $credentialHash = Row::stringValue($row, 'credential_hash');
+        $requestHash = Row::stringValue($row, 'request_token_hash');
         $affected = $this->database->delete(
             $this->config->preAuthenticationTable,
         )
@@ -148,14 +149,14 @@ final readonly class DatabasePreAuthenticationManager implements
 
         // A delete may have waited for a conflicting transaction after the
         // timestamp was bound. An expired proof must not authorize the caller.
-        if ($this->date(self::stringValue($row, 'expires_at')) <= $this->now()) {
+        if ($this->date(Row::stringValue($row, 'expires_at')) <= $this->now()) {
             return null;
         }
 
         return new PreAuthenticationTransaction(
             Uuid::fromString($uuid),
-            $this->date(self::stringValue($row, 'created_at')),
-            $this->date(self::stringValue($row, 'expires_at')),
+            $this->date(Row::stringValue($row, 'created_at')),
+            $this->date(Row::stringValue($row, 'expires_at')),
         );
     }
 
@@ -186,27 +187,27 @@ final readonly class DatabasePreAuthenticationManager implements
         }
 
         $now = $this->now();
-        $expiresAt = $this->date(self::stringValue($row, 'expires_at'));
+        $expiresAt = $this->date(Row::stringValue($row, 'expires_at'));
 
         if ($expiresAt <= $now) {
-            $this->deleteRow(self::stringValue($row, 'uuid'));
+            $this->deleteRow(Row::stringValue($row, 'uuid'));
             return null;
         }
 
-        $credentialKeyId = self::stringValue($row, 'credential_key_id');
+        $credentialKeyId = Row::stringValue($row, 'credential_key_id');
         $credentialHash = $credentialCandidates[$credentialKeyId] ?? null;
 
         if (
             !is_string($credentialHash)
             || !hash_equals(
-                self::stringValue($row, 'credential_hash'),
+                Row::stringValue($row, 'credential_hash'),
                 $credentialHash,
             )
         ) {
             return null;
         }
 
-        $requestKeyId = self::stringValue($row, 'request_token_key_id');
+        $requestKeyId = Row::stringValue($row, 'request_token_key_id');
 
         try {
             $requestHash = $this->keyring->hashPreAuthenticationRequestToken(
@@ -219,7 +220,7 @@ final readonly class DatabasePreAuthenticationManager implements
 
         if (
             !hash_equals(
-                self::stringValue($row, 'request_token_hash'),
+                Row::stringValue($row, 'request_token_hash'),
                 $requestHash,
             )
         ) {
@@ -365,24 +366,9 @@ final readonly class DatabasePreAuthenticationManager implements
     }
 
     /** @param array<array-key, mixed> $row */
-    private static function stringValue(array $row, string $key): string
-    {
-        $value = $row[$key] ?? null;
-
-        if (!is_string($value) && !is_int($value)) {
-            throw new \UnexpectedValueException(sprintf(
-                'Database column "%s" must contain a string-compatible value.',
-                $key,
-            ));
-        }
-
-        return (string) $value;
-    }
-
-    /** @param array<array-key, mixed> $row */
     private static function intValue(array $row, string $key): int
     {
-        $value = self::stringValue($row, $key);
+        $value = Row::stringValue($row, $key);
         $integer = filter_var($value, FILTER_VALIDATE_INT);
 
         if (!is_int($integer)) {

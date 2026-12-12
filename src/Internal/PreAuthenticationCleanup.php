@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace Componenta\Auth\Session\Database\Internal;
 
+use Componenta\Database\BatchDelete;
 use Cycle\Database\DatabaseInterface;
+use Cycle\Database\Query\DeleteQuery;
+use Cycle\Database\Query\SelectQuery;
 
 /** @internal */
 final class PreAuthenticationCleanup
@@ -15,30 +18,17 @@ final class PreAuthenticationCleanup
         string $now,
         int $limit,
     ): int {
-        $rows = $database->select('uuid')->withDriver(
-            $database->getDriver(DatabaseInterface::WRITE),
-            $database->getPrefix(),
-        )
-            ->from($table)
-            ->where('expires_at', '<=', $now)
-            ->orderBy('expires_at', 'ASC')
-            ->limit($limit)
-            ->run()
-            ->fetchAll();
-
-        $uuids = [];
-
-        foreach ($rows as $row) {
-            if (is_array($row) && is_string($row['uuid'] ?? null)) {
-                $uuids[] = $row['uuid'];
-            }
-        }
-
-        return $uuids === []
-            ? 0
-            : $database->delete($table)
-                ->where('uuid', 'IN', $uuids)
-                ->where('expires_at', '<=', $now)
-                ->run();
+        return BatchDelete::byStringId(
+            $database,
+            $table,
+            'uuid',
+            $limit,
+            static function (SelectQuery $query) use ($now): void {
+                $query->where('expires_at', '<=', $now)->orderBy('expires_at', 'ASC');
+            },
+            recheck: static function (DeleteQuery $query) use ($now): void {
+                $query->where('expires_at', '<=', $now);
+            },
+        );
     }
 }
