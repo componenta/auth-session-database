@@ -109,7 +109,7 @@ final readonly class DatabaseAuthSessionManager implements
                 'last_active_at' => UtcDateTimeCodec::format($now),
                 'idle_expires_at' => UtcDateTimeCodec::format($idleExpiresAt),
                 'absolute_expires_at' => UtcDateTimeCodec::format($absoluteExpiresAt),
-                'evidence' => self::encodeEvidence($evidence),
+                'evidence' => json_encode($evidence, JSON_THROW_ON_ERROR),
                 'reauthentication_evidence' => null,
                 'metadata' => self::encodeMetadata($metadata),
                 'revoked_at' => null,
@@ -367,7 +367,7 @@ final readonly class DatabaseAuthSessionManager implements
                 $idleExpiresAt = $absoluteExpiresAt;
             }
 
-            $currentEvidence = self::decodeEvidence(
+            $currentEvidence = AuthenticationEvidence::fromJson(
                 self::stringValue($row, 'evidence'),
             );
 
@@ -399,13 +399,11 @@ final readonly class DatabaseAuthSessionManager implements
                     'credential_hash' => $newHash,
                     'credential_key_id' => $keyId,
                     'credential_generation' => $generation + 1,
-                    'evidence' => self::encodeEvidence($effectiveEvidence),
+                    'evidence' => json_encode($effectiveEvidence, JSON_THROW_ON_ERROR),
                     'reauthentication_evidence' =>
                         $reauthenticationEvidence === null
                             ? null
-                            : self::encodeEvidence(
-                                $reauthenticationEvidence,
-                            ),
+                            : json_encode($reauthenticationEvidence, JSON_THROW_ON_ERROR),
                     'reauthenticated_at' => $reauthenticatedAt === null
                         ? null
                         : UtcDateTimeCodec::format($reauthenticatedAt),
@@ -752,7 +750,7 @@ final readonly class DatabaseAuthSessionManager implements
         return new AuthSession(
             Uuid::fromString(self::stringValue($row, 'uuid')),
             Uuid::fromString(self::stringValue($row, 'subject_uuid')),
-            self::decodeEvidence(self::stringValue($row, 'evidence')),
+            AuthenticationEvidence::fromJson(self::stringValue($row, 'evidence')),
             self::intValue($row, 'credential_generation'),
             $this->date(self::stringValue($row, 'authenticated_at')),
             self::nullableDate($row['reauthenticated_at'] ?? null),
@@ -811,52 +809,6 @@ final readonly class DatabaseAuthSessionManager implements
             ?? throw new \UnexpectedValueException('Authentication-session nullable timestamp is invalid.');
     }
 
-    private static function encodeEvidence(AuthenticationEvidence $evidence): string
-    {
-        return json_encode([
-            'methods' => $evidence->methods,
-            'capabilities' => $evidence->capabilities,
-        ], JSON_THROW_ON_ERROR);
-    }
-
-    private static function decodeEvidence(string $json): AuthenticationEvidence
-    {
-        $data = json_decode($json, true, 32, JSON_THROW_ON_ERROR);
-
-        if (
-            !is_array($data)
-            || !isset($data['methods'])
-            || !is_array($data['methods'])
-            || !isset($data['capabilities'])
-            || !is_array($data['capabilities'])
-        ) {
-            throw new \UnexpectedValueException(
-                'Persisted authentication evidence is invalid.',
-            );
-        }
-
-        /** @var list<string> $methods */
-        $methods = array_values(array_filter($data['methods'], 'is_string'));
-        /** @var list<string> $capabilities */
-        $capabilities = array_values(array_filter(
-            $data['capabilities'],
-            'is_string',
-        ));
-
-        if (
-            $methods === []
-            || count($methods) !== count($data['methods'])
-            || count($capabilities) !== count($data['capabilities'])
-        ) {
-            throw new \UnexpectedValueException(
-                'Persisted authentication evidence is invalid.',
-            );
-        }
-
-        /** @var non-empty-list<string> $methods */
-        return new AuthenticationEvidence($methods, $capabilities);
-    }
-
     private static function decodeNullableEvidence(
         mixed $value,
     ): ?AuthenticationEvidence {
@@ -870,7 +822,7 @@ final readonly class DatabaseAuthSessionManager implements
             );
         }
 
-        return self::decodeEvidence($value);
+        return AuthenticationEvidence::fromJson($value);
     }
 
     /** @param array<array-key, mixed> $metadata */

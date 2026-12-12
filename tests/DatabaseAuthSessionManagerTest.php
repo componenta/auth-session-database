@@ -744,6 +744,37 @@ final class DatabaseAuthSessionManagerTest extends TestCase
         self::assertSame('2030-01-01 00:30:00.100000', $resumed->idleExpiresAt->format('Y-m-d H:i:s.u'));
     }
 
+    public function testResumeReadsLegacyEvidenceAndDistinguishesSqlNullFromJsonNull(): void
+    {
+        self::requireSqlite();
+        $database = SqliteDatabaseFixture::create();
+        $manager = self::manager($database);
+        $grant = $manager->create(
+            (new UuidFactory())->generate(),
+            new AuthenticationEvidence(['password']),
+            new AuthSessionPolicy(1800, 28800),
+        );
+
+        $database->update('auth_sessions')
+            ->where('uuid', $grant->session->uuid->toString())
+            ->values(['evidence' => '{"methods":["otp.email"],"capabilities":{"2":"possession"}}'])
+            ->run();
+        $resumed = $manager->resume($grant->credential);
+        self::assertNotNull($resumed);
+        self::assertSame(['otp.email'], $resumed->evidence->methods);
+        self::assertSame(['possession'], $resumed->evidence->capabilities);
+        self::assertNull($resumed->reauthenticationEvidence);
+
+        $database->update('auth_sessions')
+            ->where('uuid', $grant->session->uuid->toString())
+            ->values(['reauthentication_evidence' => 'null'])
+            ->run();
+
+        $this->expectException(\UnexpectedValueException::class);
+        $this->expectExceptionMessage('Persisted authentication evidence is invalid.');
+        $manager->resume($grant->credential);
+    }
+
     public function testMalformedNullableReauthenticationTimestampHasItsOwnError(): void
     {
         self::requireSqlite();

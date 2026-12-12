@@ -2,8 +2,11 @@
 
 Cycle Database persistence for `componenta/auth-session`.
 
-Version 2 requires `componenta/auth ^4.0.0`, `componenta/auth-session ^2.0.0`
-and `componenta/identity ^1.1.1`.
+Version 2.1 requires `componenta/auth ^5.0`, `componenta/auth-session ^2.0`,
+`componenta/clock ^2.1` and `componenta/identity ^1.1.1`.
+
+The shared evidence decoder reads existing rows without a migration. SQL NULL
+is valid for absent reauthentication evidence. A JSON null is invalid.
 
 Security properties:
 

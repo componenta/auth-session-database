@@ -5,7 +5,7 @@
     "license": "MIT",
     "require": {
         "php": "^8.4",
-        "componenta/auth": "^4.0.0 || ^5.0",
+        "componenta/auth": "^5.0",
         "componenta/auth-session": "^2.0",
         "componenta/clock": "^2.1",
         "componenta/identity": "^1.1.1",
