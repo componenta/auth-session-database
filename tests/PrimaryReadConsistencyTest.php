@@ -70,6 +70,11 @@ final class PrimaryReadConsistencyTest extends TestCase
         self::assertTrue($manager->isGrantCurrent($grant));
         $manager->revokeAll($grant->session->subjectId);
         self::assertNull($manager->resume($grant->credential));
+        $version = $database->select('lock_version')
+            ->from('tenant_auth_session_subject_locks')
+            ->where('subject_uuid', $grant->session->subjectId->toString())
+            ->run()->fetchColumn();
+        self::assertSame(2, (int) $version);
     }
 
     /** @return array{DatabaseInterface, DatabaseInterface, DatabaseInterface} */

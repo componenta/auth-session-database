@@ -19,12 +19,12 @@ use Componenta\Auth\Session\RotationReason;
 use Componenta\Auth\Session\SessionCredential;
 use Componenta\Clock\UtcDateTimeCodec;
 use Componenta\Database\Row;
+use Componenta\Database\RowLock;
 use Componenta\Database\WriterSelect;
 use Componenta\Identity\Uuid;
 use Componenta\Identity\UuidFactoryInterface;
 use Componenta\Identity\UuidInterface;
 use Cycle\Database\DatabaseInterface;
-use Cycle\Database\Injection\Fragment;
 use Cycle\Database\Query\OnConflict;
 use Cycle\Database\Query\UpdateQuery;
 use DateInterval;
@@ -637,25 +637,12 @@ final readonly class DatabaseAuthSessionManager implements
 
     private function acquireSubjectLock(UuidInterface $subjectId): void
     {
-        $subject = $subjectId->toString();
-
-        $this->database->insert($this->config->subjectLockTable)->values([
-            'subject_uuid' => $subject,
-            'lock_version' => 0,
-        ])->onConflict(
-            OnConflict::target('subject_uuid')->doNothing(),
-        )->run();
-
-        $affected = $this->database->update($this->config->subjectLockTable)
-            ->where('subject_uuid', $subject)
-            ->values(['lock_version' => new Fragment('lock_version + 1')])
-            ->run();
-
-        if ($affected !== 1) {
-            throw new \RuntimeException(
-                'Could not acquire authentication-session subject lock.',
-            );
-        }
+        RowLock::acquire(
+            database: $this->database,
+            table: $this->config->subjectLockTable,
+            key: ['subject_uuid' => $subjectId->toString()],
+            failureMessage: 'Could not acquire authentication-session subject lock.',
+        );
     }
 
     /** @return list<array<array-key, mixed>> */
