@@ -6,7 +6,7 @@ namespace Componenta\Auth\Session\Database;
 
 use Componenta\Auth\Session\Database\Internal\PreAuthenticationCleanup;
 use Componenta\Clock\UtcDateTimeCodec;
-use Componenta\Database\BatchDelete;
+use Componenta\Cycle\Database\BatchDelete;
 use Cycle\Database\DatabaseInterface;
 use Cycle\Database\Query\SelectQuery;
 use Cycle\Database\Query\DeleteQuery;

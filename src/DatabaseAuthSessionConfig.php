@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Componenta\Auth\Session\Database;
 
 use Componenta\Clock\UtcDateTimeCodec;
-use Componenta\Database\TableName;
+use Componenta\Cycle\Database\TableName;
 
 final readonly class DatabaseAuthSessionConfig
 {

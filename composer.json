@@ -8,7 +8,7 @@
         "componenta/auth": "^5.0",
         "componenta/auth-session": "^2.0",
         "componenta/clock": "^2.1",
-        "componenta/database-stdlib": "^1.0",
+        "componenta/cycle-database": "^1.0",
         "componenta/identity": "^1.1.1",
         "cycle/database": "^2.24.0",
         "psr/clock": "^1.0"

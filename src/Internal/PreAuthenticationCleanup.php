@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Componenta\Auth\Session\Database\Internal;
 
-use Componenta\Database\BatchDelete;
+use Componenta\Cycle\Database\BatchDelete;
 use Cycle\Database\DatabaseInterface;
 use Cycle\Database\Query\DeleteQuery;
 use Cycle\Database\Query\SelectQuery;
