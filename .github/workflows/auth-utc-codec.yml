@@ -2,7 +2,7 @@ name: Auth UTC codec
 
 on:
   push:
-    branches: [refactor/shared-auth-utc-codec]
+    branches: [refactor/shared-contracts-20261212]
     paths: [.github/workflows/auth-utc-codec.yml]
 
 permissions:

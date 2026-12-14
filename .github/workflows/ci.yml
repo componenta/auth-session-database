@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, refactor/shared-contracts-20261212]
   pull_request:
   workflow_dispatch:
 
@@ -68,6 +68,9 @@ jobs:
       - run: composer validate --strict
 
 
+      - uses: componenta/skeleton/.github/actions/source-packages@01ab40287334708b4cbabf8ef8d3f2424f55f5be
+        with:
+          packages: arrayable auth auth-session clock config cycle-database default-value identity random-token
       - run: composer update --no-interaction --no-progress --prefer-dist
 
       - if: matrix.php == '8.4'
