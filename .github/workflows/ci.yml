@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, refactor/shared-contracts-20261212]
+    branches: [main, dev]
   pull_request:
   workflow_dispatch:
 
@@ -68,7 +68,7 @@ jobs:
       - run: composer validate --strict
 
 
-      - uses: componenta/skeleton/.github/actions/source-packages@01ab40287334708b4cbabf8ef8d3f2424f55f5be
+      - uses: componenta/skeleton/.github/actions/source-packages@2c0aa0e7f18ed503844073c6c363c11c7b0056c8
         with:
           packages: arrayable auth auth-session clock config cycle-database default-value identity random-token
       - run: composer update --no-interaction --no-progress --prefer-dist
