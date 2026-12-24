@@ -122,7 +122,7 @@ jobs:
           AUTH_SESSION_TEST_PG_PASSWORD: migration
         run: |
           jq '
-            .identity.reference = "e625a27504dc2e7d968a298bdae757d872c2adb6"
+            .identity.reference = "191517b84f7fa5c8d7fb45e3ff697c1d7f752f0a"
             | .["auth-session-http"].reference = "84c79f32f9e1e27f6d6926858af24411f642bc65"
             | .["auth-otp"].reference = "f5deae39417bb14a8e63b1e34d7de159b2c66cfb"
             | .["auth-token"] = {"reference": "b29e4f7e861c42dbdd9eb5aae3c7d019780292f4", "preview": "3.0.x-dev"}
