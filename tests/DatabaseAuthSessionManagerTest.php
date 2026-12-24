@@ -12,16 +12,80 @@ use Componenta\Auth\Session\AuthSessionPolicy;
 use Componenta\Auth\Session\Database\CredentialKeyring;
 use Componenta\Auth\Session\Database\DatabaseAuthSessionManager;
 use Componenta\Auth\Session\Database\Tests\Support\SqliteDatabaseFixture;
+use Componenta\Auth\Session\Exception\ConcurrentSessionLimitExceeded;
 use Componenta\Auth\Session\RevocationReason;
 use Componenta\Auth\Session\RotationReason;
 use Componenta\Clock\FrozenClock;
 use Componenta\Identity\UuidFactory;
+use Cycle\Database\DatabaseInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Psr\Clock\ClockInterface;
+use Psr\Log\AbstractLogger;
+use Psr\Log\LoggerAwareInterface;
 
 final class DatabaseAuthSessionManagerTest extends TestCase
 {
+    public function testRejectNewPreservesTheCurrentGrantUntilItsSlotIsReleased(): void
+    {
+        self::requireSqlite();
+        $manager = self::manager(SqliteDatabaseFixture::create());
+        $subject = (new UuidFactory())->generate();
+        $evidence = new AuthenticationEvidence(['password']);
+        $policy = new AuthSessionPolicy(60, 300, maximumConcurrentSessions: 1);
+        $first = $manager->create($subject, $evidence, $policy);
+
+        try {
+            $manager->create($subject, $evidence, $policy);
+            self::fail('A second session should exceed the concurrent session limit.');
+        } catch (ConcurrentSessionLimitExceeded) {
+            self::assertTrue($manager->isGrantCurrent($first));
+            self::assertCount(1, $manager->all($subject));
+        }
+
+        $manager->revokeGrant($first, RevocationReason::Logout);
+        $next = $manager->create($subject, $evidence, $policy);
+        self::assertTrue($manager->isGrantCurrent($next));
+        self::assertFalse($manager->isGrantCurrent($first));
+    }
+
+    public function testGrantAndStoredMetadataShareOneSnapshotDuringIssuance(): void
+    {
+        self::requireSqlite();
+        $device = 'Desktop';
+        $database = SqliteDatabaseFixture::create();
+        $driver = $database->getDriver(DatabaseInterface::WRITE);
+        self::assertInstanceOf(LoggerAwareInterface::class, $driver);
+        $driver->setLogger(new class($device) extends AbstractLogger {
+            public function __construct(private string &$device) {}
+
+            public function log($level, string|\Stringable $message, array $context = []): void
+            {
+                if (str_starts_with((string) $message, 'INSERT') && str_contains((string) $message, 'auth_sessions')) {
+                    $this->device = 'Mobile';
+                }
+            }
+        });
+        $ids = new UuidFactory();
+        $manager = new DatabaseAuthSessionManager(
+            $database,
+            $ids,
+            new FrozenClock('2030-01-01T00:00:00Z', 'UTC'),
+            new CredentialKeyring('k1', ['k1' => str_repeat('k', 32)]),
+        );
+
+        $grant = $manager->create(
+            $ids->generate(),
+            new AuthenticationEvidence(['password']),
+            new AuthSessionPolicy(60, 300),
+            ['device' => &$device],
+        );
+
+        self::assertSame('Mobile', $device);
+        self::assertSame(['device' => 'Desktop'], $grant->session->metadata);
+        self::assertSame($grant->session->metadata, $manager->resume($grant->credential)?->metadata);
+    }
+
     /** @return iterable<string, array{?RotationReason}> */
     public static function activityRenewals(): iterable
     {
@@ -208,7 +272,6 @@ final class DatabaseAuthSessionManagerTest extends TestCase
         self::assertNotNull($resumed);
         self::assertSame($metadata, $resumed->metadata);
         $negativeZero = $resumed->metadata['negativeZero'];
-        self::assertIsFloat($negativeZero);
         self::assertSame(-INF, fdiv(1.0, $negativeZero));
         self::assertSame($metadata, $manager->find($grant->session->uuid)?->metadata);
         self::assertSame($metadata, $manager->all($subject)[0]->metadata);
@@ -309,11 +372,10 @@ final class DatabaseAuthSessionManagerTest extends TestCase
 
         self::assertIsArray($row);
         self::assertArrayNotHasKey('created_at', $row);
-        self::assertNotSame(
-            $grant->credential->toString(),
-            $row['credential_hash'] ?? null,
-        );
-        self::assertSame(64, strlen((string) ($row['credential_hash'] ?? '')));
+        $hash = $row['credential_hash'] ?? null;
+        self::assertIsString($hash);
+        self::assertNotSame($grant->credential->toString(), $hash);
+        self::assertSame(64, strlen($hash));
 
         $resumed = $manager->resume($grant->credential);
         self::assertNotNull($resumed);
@@ -535,6 +597,38 @@ final class DatabaseAuthSessionManagerTest extends TestCase
         self::assertObjectNotHasProperty('credential', $sessions[0]);
     }
 
+    public function testRegistryOmitsSessionsThatExpireDuringTheRead(): void
+    {
+        self::requireSqlite();
+        $database = SqliteDatabaseFixture::create();
+        $ids = new UuidFactory();
+        $clock = new FrozenClock('2030-01-01T00:00:00Z', 'UTC');
+        $manager = new DatabaseAuthSessionManager(
+            $database, $ids, $clock, new CredentialKeyring('k1', ['k1' => str_repeat('k', 32)]),
+        );
+        $subject = $ids->generate();
+        $evidence = new AuthenticationEvidence(['password']);
+        $manager->create($subject, $evidence, new AuthSessionPolicy(1, 300));
+        $live = $manager->create($subject, $evidence, new AuthSessionPolicy(2, 300));
+        $driver = $database->getDriver(DatabaseInterface::WRITE);
+        self::assertInstanceOf(LoggerAwareInterface::class, $driver);
+        $driver->setLogger(new class($clock) extends AbstractLogger {
+            public function __construct(private FrozenClock $clock) {}
+
+            public function log($level, string|\Stringable $message, array $context = []): void
+            {
+                if (str_starts_with((string) $message, 'SELECT')) {
+                    $this->clock->freeze('2030-01-01T00:00:01Z');
+                }
+            }
+        });
+
+        $active = $manager->all($subject);
+
+        self::assertCount(1, $active);
+        self::assertTrue($active[0]->uuid->equals($live->session->uuid));
+    }
+
     public function testRotationRejectsMismatchedSubjectWithoutChangingStoredSession(): void
     {
         self::requireSqlite();
@@ -631,6 +725,7 @@ final class DatabaseAuthSessionManagerTest extends TestCase
         $manager->revokeGrant($grant, RevocationReason::SecurityEvent);
         self::assertNull($manager->resume($grant->credential));
         $row = $database->select()->from('auth_sessions')->run()->fetch();
+        self::assertIsArray($row);
         self::assertSame('security_event', $row['revocation_reason']);
     }
 

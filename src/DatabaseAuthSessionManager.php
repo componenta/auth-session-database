@@ -100,6 +100,19 @@ final readonly class DatabaseAuthSessionManager implements
                 $idleExpiresAt = $absoluteExpiresAt;
             }
 
+            $session = new AuthSession(
+                $uuid,
+                $subjectId,
+                $evidence,
+                1,
+                $now,
+                null,
+                $now,
+                $idleExpiresAt,
+                $absoluteExpiresAt,
+                $metadata,
+            );
+
             $this->database->insert($this->config->sessionTable)->values([
                 'uuid' => $uuid->toString(),
                 'subject_uuid' => $subjectId->toString(),
@@ -113,7 +126,7 @@ final readonly class DatabaseAuthSessionManager implements
                 'absolute_expires_at' => UtcDateTimeCodec::format($absoluteExpiresAt),
                 'evidence' => json_encode($evidence, JSON_THROW_ON_ERROR),
                 'reauthentication_evidence' => null,
-                'metadata' => self::encodeMetadata($metadata),
+                'metadata' => self::encodeMetadata($session->metadata),
                 'revoked_at' => null,
                 'revocation_reason' => null,
             ])->run();
@@ -124,21 +137,7 @@ final readonly class DatabaseAuthSessionManager implements
                 throw new \RuntimeException('Authentication session expired before issuance completed.');
             }
 
-            return new AuthSessionGrant(
-                new AuthSession(
-                    $uuid,
-                    $subjectId,
-                    $evidence,
-                    1,
-                    $now,
-                    null,
-                    $now,
-                    $idleExpiresAt,
-                    $absoluteExpiresAt,
-                    $metadata,
-                ),
-                $credential,
-            );
+            return new AuthSessionGrant($session, $credential);
         });
 
         // Commit acknowledgement can also arrive after the new deadline.
@@ -421,9 +420,9 @@ final readonly class DatabaseAuthSessionManager implements
                 );
             }
 
-            // The write may wait after the original deadlines were checked.
-            // Reject before commit so both the rotation and tombstone roll back.
-            if (!$this->isActiveRow($row, $this->now())) {
+            // A shorter policy may expire the replacement before the original.
+            $completedAt = $this->now();
+            if ($idleExpiresAt <= $completedAt || !$this->isActiveRow($row, $completedAt)) {
                 throw new \InvalidArgumentException(
                     'Authentication session is unavailable.',
                 );
@@ -628,11 +627,18 @@ final readonly class DatabaseAuthSessionManager implements
     public function all(UuidInterface $subjectId): array
     {
         $rows = $this->activeRows($subjectId, $this->now());
+        $completedAt = $this->now();
+        $active = [];
 
-        return array_map(
-            fn(array $row): AuthSession => $this->hydrate($row),
-            $rows,
-        );
+        foreach ($rows as $row) {
+            $session = $this->hydrate($row);
+            // AuthSession guarantees that idle expiry cannot exceed the absolute deadline.
+            if ($session->idleExpiresAt > $completedAt) {
+                $active[] = $session;
+            }
+        }
+
+        return $active;
     }
 
     private function acquireSubjectLock(UuidInterface $subjectId): void

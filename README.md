@@ -2,11 +2,15 @@
 
 Cycle Database persistence for `componenta/auth-session`.
 
-Version 2.1 requires `componenta/auth ^5.0`, `componenta/auth-session ^2.0`,
-`componenta/clock ^2.1` and `componenta/identity ^1.1.1`.
+Version 2.1 requires `componenta/auth ^5.0`, `componenta/auth-session ^2.1`,
+`componenta/clock ^2.1` and `componenta/identity ^1.3`.
 
 The shared evidence decoder reads existing rows without a migration. SQL NULL
 is valid for absent reauthentication evidence. A JSON null is invalid.
+
+Session creation validates metadata before insertion. The issued session and
+the database row share one snapshot, including when a callback changes a
+referenced input value while the database write is in progress.
 
 Security properties:
 
@@ -30,9 +34,12 @@ write rolls back its own transaction or savepoint, preserving the caller's other
 changes. A renewal accepted before the old deadline remains valid if the COMMIT
 acknowledgment arrives later. This adds transaction control without another SELECT.
 
-Rotation also rechecks the loaded session's original idle and absolute deadlines
-after its UPDATE, before commit. A late write throws `InvalidArgumentException`
+Rotation rechecks the original session and the replacement at the same instant
+after its UPDATE, before commit. The new idle deadline includes the absolute cap.
+If either session has expired, rotation throws `InvalidArgumentException`
 and rolls back both the new credential generation and its revocation tombstone.
+When only the replacement has expired, the original credential remains valid.
+Use explicit revocation when access must end even if rotation fails.
 The caller's outer transaction is preserved through a savepoint. A timely
 rotation remains valid if only the COMMIT acknowledgment is delayed; the check
 adds no SQL queries and does not extend the lifetime of an expired session.
@@ -44,6 +51,9 @@ clock skew without failing after a reauthentication proof has been consumed.
 A reauthentication time ahead of the wall clock does not satisfy a freshness
 requirement until that clock catches up. Non-reauthentication rotation still
 cannot extend the absolute expiry.
+
+The registry's `all()` rechecks expiry at the end of the read. All results share
+one cutoff even when the query took long enough for a session to expire.
 
 Applications using a pre-1.0 development snapshot must update their schema
 migration to remove `auth_sessions.created_at`. Preserve `authenticated_at` and

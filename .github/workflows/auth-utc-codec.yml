@@ -59,7 +59,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: componenta/auth
-          ref: c17f847767cd4e63db8c52d50c5ce7983dfe750f
+          ref: b7352623336a92f2dd87b9463b5681d1cba27519
           fetch-depth: 2
           path: .ci/auth
           persist-credentials: false
@@ -69,7 +69,7 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: componenta/auth-token
-          ref: 9d87935cc3c4eeead806c52c257dc3b876e07060
+          ref: df342ceabc671a71cb8bce56b9dcd27efbe90c64
           path: .ci/auth-token
           persist-credentials: false
 
@@ -123,14 +123,14 @@ jobs:
         run: |
           jq '
             .identity.reference = "875f04fae456c2fdb9b2c6ac12354dc374d32913"
-            | .["auth-session-http"].reference = "888537654fb246693f4b9c9f8b7587bce4a10c67"
-            | .["auth-otp"].reference = "0307066549fd12bf6a84306c89d6e6143e905c70"
-            | .["auth-token"] = {"reference": "9d87935cc3c4eeead806c52c257dc3b876e07060", "preview": "3.0.x-dev"}
-            | .["auth-totp"].reference = "84ce81423a13cb653f46b63130bd2dbf481a8607"
-            | .["auth-remember-me"].reference = "2b105fc66da7f3d9b0faa4dc76f1e675338a04ce"
-            | .["auth-webauthn"].reference = "4c62867e983b99a84fe3801fd717f5a9f716ffa1"
-            | .["auth-session-database"].reference = "40e73f0127cc2f636c54e63135d79ac86a395422"
-            | .clock = {"reference": "ceafcf80a96b1e9d232625469160f2c49d8647b2", "preview": "2.1.x-dev"}
+            | .["auth-session-http"].reference = "72f850d1f1cbb2c8922d9ccea5658ea31919da0c"
+            | .["auth-otp"].reference = "da2d9bc570f52b6318cb436c3038c91dc8f158af"
+            | .["auth-token"] = {"reference": "df342ceabc671a71cb8bce56b9dcd27efbe90c64", "preview": "3.0.x-dev"}
+            | .["auth-totp"].reference = "a1899e0cf6b3a219ff551af13f4a49ed3dbc336e"
+            | .["auth-remember-me"].reference = "d8c2f7b947810bded68eda2b9dd332958f1e1146"
+            | .["auth-webauthn"].reference = "96733a64c334de8bb7ec41c8cc8930f12a7cc79a"
+            | .["auth-session-database"].reference = "3f039da8cd93309c98f3c425aef8dcb299234424"
+            | .clock = {"reference": "7bd5d0fc8ff9aaebd802f84a6ca190d9a65f10f9", "preview": "2.1.x-dev"}
           ' auth-source-packages.json > auth-source-packages.next.json
           mv auth-source-packages.next.json auth-source-packages.json
 

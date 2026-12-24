@@ -24,18 +24,20 @@ use Psr\Log\AbstractLogger;
 
 final class RotationExpiryTest extends TestCase
 {
-    /** @return iterable<string, array{RotationReason, int, int, bool}> */
+    /** @return iterable<string, array{RotationReason, int, int, bool, int}> */
     public static function rotationDelays(): iterable
     {
         foreach (RotationReason::cases() as $reason) {
             foreach ([1 => true, 2 => false, 3 => false] as $delay => $accepted) {
-                yield $reason->value . ' delay ' . $delay => [$reason, 300, $delay, $accepted];
+                yield $reason->value . ' delay ' . $delay => [$reason, 300, $delay, $accepted, 30];
             }
+
+            yield $reason->value . ' shorter replacement deadline' => [$reason, 300, 1, false, 1];
         }
 
         foreach ([1 => true, 2 => false, 3 => false] as $delay => $accepted) {
             yield 'reauthentication absolute deadline delay ' . $delay => [
-                RotationReason::Reauthentication, 30, $delay, $accepted,
+                RotationReason::Reauthentication, 30, $delay, $accepted, 30,
             ];
         }
     }
@@ -46,6 +48,7 @@ final class RotationExpiryTest extends TestCase
         int $absoluteTimeout,
         int $delay,
         bool $accepted,
+        int $newIdleTimeout,
     ): void {
         [$database, $driver, $clock, $sessions] = self::fixture();
         $evidence = new AuthenticationEvidence(['password']);
@@ -58,14 +61,14 @@ final class RotationExpiryTest extends TestCase
         $failure = null;
 
         try {
-            $rotation = $sessions->rotate($grant->session, $evidence, $reason, new AuthSessionPolicy(30, 300));
+            $rotation = $sessions->rotate($grant->session, $evidence, $reason, new AuthSessionPolicy($newIdleTimeout, 300));
         } catch (\InvalidArgumentException $exception) {
             $failure = $exception;
         }
 
         self::assertNull($driver->beforeNextUpdate, 'The rotation must cross the delayed UPDATE boundary.');
         self::assertSame($accepted, $rotation !== null);
-        self::assertSame($accepted ? 1 : 0, $database->table('auth_session_credential_tombstones')->count());
+        self::assertSame($accepted ? 1 : 0, $database->select()->from('auth_session_credential_tombstones')->count());
 
         if ($accepted) {
             self::assertNull($failure);
@@ -178,7 +181,7 @@ final class RotationExpiryTest extends TestCase
         self::assertSame($failure, $caught);
         self::assertTrue($sessions->isGrantCurrent($grant));
         self::assertSame(1, $sessions->resume($grant->credential)?->credentialGeneration);
-        self::assertSame(0, $database->table('auth_session_credential_tombstones')->count());
+        self::assertSame(0, $database->select()->from('auth_session_credential_tombstones')->count());
     }
 
     public function testRotationRejectsSnapshotChangedAtWriteBoundary(): void
@@ -212,7 +215,7 @@ final class RotationExpiryTest extends TestCase
 
         self::assertNull($driver->beforeNextUpdate);
         self::assertTrue($sessions->isGrantCurrent($grant));
-        self::assertSame(0, $database->table('auth_session_credential_tombstones')->count());
+        self::assertSame(0, $database->select()->from('auth_session_credential_tombstones')->count());
     }
 
     /** @return array{DatabaseInterface, DelayedWriteSqliteDriver, FrozenClock, DatabaseAuthSessionManager, CredentialKeyring} */
